@@ -76,7 +76,7 @@ describe('Workflows when external dependencies are unavailable', () => {
     });
     expect(await playlist.json()).toMatchObject({
       success: false,
-      error: { code: 'YOUTUBE_NOT_CONFIGURED' },
+      error: { code: 'DATABASE_UNAVAILABLE' },
     });
   });
 

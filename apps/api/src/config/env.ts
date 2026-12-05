@@ -9,37 +9,68 @@ config({
   quiet: true,
 });
 
-const EnvSchema = z.object({
-  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-  PORT: z.string().default('3001'),
-  // Supabase
-  SUPABASE_URL: z.string().url('SUPABASE_URL must be a valid URL'),
-  SUPABASE_ANON_KEY: z.string().min(1, 'SUPABASE_ANON_KEY is required'),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1, 'SUPABASE_SERVICE_ROLE_KEY is required'),
-  // CORS
-  ALLOWED_ORIGINS: z.string().default('http://localhost:5173'),
-  APP_URL: z.string().url().default('http://localhost:5173'),
-  API_URL: z.string().url().default('http://localhost:3001'),
-  // AI
-  GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
-  // Encryption
-  ENCRYPTION_KEY: z.string().optional(),
-  // YouTube
-  YOUTUBE_API_KEY: z.string().optional(),
-  // SMTP
-  SMTP_HOST: z.string().optional(),
-  SMTP_PORT: z.preprocess(
-    (value) => (value === '' ? undefined : value),
-    z.coerce.number().int().min(1).max(65535).optional(),
-  ),
-  SMTP_USER: z.string().optional(),
-  SMTP_PASS: z.string().optional(),
-  SMTP_FROM: z.preprocess(
-    (value) => (value === '' ? undefined : value),
-    z.string().email().optional(),
-  ),
-});
+const EnvSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+    PORT: z.string().default('3001'),
+    // Supabase
+    SUPABASE_URL: z.string().url('SUPABASE_URL must be a valid URL'),
+    SUPABASE_ANON_KEY: z.string().min(1, 'SUPABASE_ANON_KEY is required'),
+    SUPABASE_SERVICE_ROLE_KEY: z.string().min(1, 'SUPABASE_SERVICE_ROLE_KEY is required'),
+    // CORS
+    ALLOWED_ORIGINS: z.string().default('http://localhost:5173'),
+    APP_URL: z.string().url().default('http://localhost:5173'),
+    API_URL: z.string().url().default('http://localhost:3001'),
+    // AI
+    GEMINI_API_KEY: z.string().optional(),
+    GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
+    // Encryption
+    ENCRYPTION_KEY: z.string().optional(),
+    // YouTube
+    YOUTUBE_API_KEY: z.string().optional(),
+    // SMTP
+    SMTP_HOST: z.string().optional(),
+    SMTP_PORT: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.coerce.number().int().min(1).max(65535).optional(),
+    ),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASS: z.string().optional(),
+    SMTP_FROM: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().email().optional(),
+    ),
+  })
+  .superRefine((value, ctx) => {
+    if (value.NODE_ENV !== 'production') return;
+    for (const name of ['APP_URL', 'API_URL', 'SUPABASE_URL', 'ALLOWED_ORIGINS'] as const) {
+      const urls = value[name].split(',').map((entry) => entry.trim());
+      if (
+        urls.some((entry) => {
+          try {
+            const url = new URL(entry);
+            return (
+              url.protocol !== 'https:' || (name === 'ALLOWED_ORIGINS' && url.origin !== entry)
+            );
+          } catch {
+            return true;
+          }
+        })
+      )
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [name],
+          message: 'Use HTTPS URLs in production.',
+        });
+    }
+    if (value.ENCRYPTION_KEY && !/^[a-f0-9]{64}$/i.test(value.ENCRYPTION_KEY)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ENCRYPTION_KEY'],
+        message: 'Use a 32-byte hex key.',
+      });
+    }
+  });
 
 function validateEnv() {
   if (process.env['NODE_ENV'] === 'test' || process.env['VITEST']) {
@@ -70,7 +101,7 @@ function validateEnv() {
     result.error.issues.forEach((issue) => {
       console.error(`  ${issue.path.join('.')}: ${issue.message}`);
     });
-    process.exit(1);
+    throw new Error('Invalid API configuration.');
   }
   return result.data;
 }

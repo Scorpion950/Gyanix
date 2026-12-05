@@ -1,3 +1,4 @@
+import { Markdown } from '@/components/ui/Markdown.tsx';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -7,7 +8,7 @@ import { Card } from '@/components/ui/Card.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
-import { formatTimestamp, cn } from '@/lib/utils.ts';
+import { formatTimestamp } from '@/lib/utils.ts';
 import { clearNoteDraft, setNoteDraft, useNoteWorkspace, type NoteDraft } from './noteWorkspace.ts';
 
 type Note = {
@@ -373,7 +374,13 @@ export function NotesLibraryPage() {
                 </Button>
               </div>
               {preview ? (
-                <MarkdownPreview text={draft.body} />
+                draft.body.trim() ? (
+                  <Markdown text={draft.body} className="workspace-textarea min-h-64" />
+                ) : (
+                  <p className="workspace-textarea min-h-64 text-text-muted">
+                    This draft is empty.
+                  </p>
+                )
               ) : (
                 <textarea
                   aria-label="Note content"
@@ -477,71 +484,6 @@ export function NotesLibraryPage() {
           <Card className="p-6 text-text-secondary">Select a note or start a new draft.</Card>
         )}
       </div>
-    </div>
-  );
-}
-
-function MarkdownPreview({ text }: { text: string }) {
-  if (!text.trim())
-    return <p className="workspace-textarea min-h-64 text-text-muted">This draft is empty.</p>;
-  return (
-    <div className="workspace-textarea min-h-64 space-y-2 break-words">
-      {text.split(/^```[^\n]*\n?/m).map((block, blockIndex) =>
-        blockIndex % 2 ? (
-          <pre
-            key={blockIndex}
-            className="overflow-auto rounded-control border border-border bg-background p-3"
-          >
-            <code>{block}</code>
-          </pre>
-        ) : (
-          <div key={blockIndex} className="space-y-1">
-            {block
-              .trim()
-              .split('\n')
-              .map((line, index) => {
-                const heading = /^(#{1,6})\s+(.+)$/.exec(line);
-                const task = /^[-*]\s+\[([ xX])\]\s+(.*)$/.exec(line);
-                const item = /^[-*]\s+(.*)$/.exec(line);
-                if (heading)
-                  return (
-                    <p
-                      key={index}
-                      className={cn(
-                        'font-bold',
-                        heading[1]?.length === 1 ? 'text-xl' : 'text-base',
-                      )}
-                    >
-                      {heading[2]}
-                    </p>
-                  );
-                if (task)
-                  return (
-                    <div key={index} className="flex items-start gap-2 pl-3">
-                      <input
-                        type="checkbox"
-                        checked={task[1] !== ' '}
-                        disabled
-                        aria-label={task[2]}
-                      />
-                      <span>{task[2]}</span>
-                    </div>
-                  );
-                if (item)
-                  return (
-                    <p key={index} className="pl-3">
-                      • {item[1]}
-                    </p>
-                  );
-                return (
-                  <p key={index} className="min-h-2 whitespace-pre-wrap">
-                    {line}
-                  </p>
-                );
-              })}
-          </div>
-        ),
-      )}
     </div>
   );
 }

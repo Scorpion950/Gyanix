@@ -1,12 +1,27 @@
 import { createUserClient, supabaseAdmin } from '../config/supabase.js';
 import { youtubeService, type YouTubeVideoMetadata } from './youtubeService.js';
-import { assertDb, visibleRecord } from './database.js';
+import { assertDb, visibleRecord, type DbError } from './database.js';
 import { createError } from '../middleware/errorHandler.js';
 import type { CreateLearningPathInput, UpdateLearningPathInput } from '@gyanix/shared';
 
 type Client = ReturnType<typeof createUserClient>;
 type CollectionProgress = { path_id: string; completed_lectures: number; last_activity_at: string };
 const itemFields = 'id, path_id, folder_id, position, custom_title, video:videos!inner(*)';
+
+async function readCollectionPages<T>(
+  page: (start: number, end: number) => PromiseLike<{ data: T[] | null; error: DbError | null }>,
+) {
+  const pageSize = 500;
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await page(offset, offset + pageSize - 1);
+    assertDb(error);
+    if (!data?.length) return rows;
+    rows.push(...data);
+    if (data.length < pageSize) return rows;
+  }
+}
+
 const toRow = (input: UpdateLearningPathInput) => ({
   ...(input.title !== undefined && { title: input.title }),
   ...(input.description !== undefined && { description: input.description }),
@@ -67,7 +82,7 @@ export const learningPathService = {
       .eq('id', pathId)
       .maybeSingle();
     const path = visibleRecord(data, error, 'Learning collection');
-    const [folders, items, creator] = await Promise.all([
+    const [folders, items, creator, progress] = await Promise.all([
       db
         .from('path_folders')
         .select('*')
@@ -75,36 +90,40 @@ export const learningPathService = {
         .order('position')
         .order('created_at')
         .order('id'),
-      db
-        .from('path_items')
-        .select(itemFields)
-        .eq('path_id', pathId)
-        .order('position')
-        .order('created_at')
-        .order('id'),
+      readCollectionPages((start, end) =>
+        db
+          .from('path_items')
+          .select(itemFields)
+          .eq('path_id', pathId)
+          .order('position')
+          .order('created_at')
+          .order('id')
+          .range(start, end),
+      ),
       db
         .from('profiles')
         .select('id, username, display_name, avatar_url')
         .eq('auth_user_id', path.creator_id)
         .maybeSingle(),
+      readCollectionPages((start, end) =>
+        db
+          .from('user_lecture_progress')
+          .select('*, path_items!inner(path_id)')
+          .eq('path_items.path_id', pathId)
+          .eq('user_id', userId)
+          .order('path_item_id')
+          .range(start, end),
+      ),
     ]);
     assertDb(folders.error);
-    assertDb(items.error);
-    const ids = (items.data ?? []).map((item) => item.id);
-    const progress = ids.length
-      ? await db
-          .from('user_lecture_progress')
-          .select('*')
-          .in('path_item_id', ids)
-          .eq('user_id', userId)
-      : { data: [], error: null };
-    assertDb(progress.error);
     return {
       ...path,
       folders: folders.data ?? [],
-      items: items.data ?? [],
+      items,
       creator: creator.data,
-      userProgress: Object.fromEntries((progress.data ?? []).map((row) => [row.path_item_id, row])),
+      userProgress: Object.fromEntries(
+        progress.map(({ path_items: _item, ...row }) => [row.path_item_id, row]),
+      ),
     };
   },
 

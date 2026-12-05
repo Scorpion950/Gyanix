@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
+import { apiRequest } from '@/lib/api.ts';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Play,
@@ -15,12 +16,18 @@ import {
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
 import { Badge } from '@/components/ui/Badge.tsx';
-import { useAuthStore } from '@/stores/authStore.ts';
 import { cn } from '@/lib/utils.ts';
 import { toast } from 'sonner';
 
+type Achievement = {
+  id: string;
+  title: string;
+  badge_tier: string;
+  description: string;
+  isUnlocked: boolean;
+};
+
 export function AnalyticsPage() {
-  const { session } = useAuthStore();
   const queryClient = useQueryClient();
 
   // Pomodoro timer state
@@ -29,47 +36,27 @@ export function AnalyticsPage() {
   const [isTimerRunning, setIsTimerRunning] = useState(false);
   const [timerMode, setTimerMode] = useState<'focus' | 'break'>('focus');
 
-  const apiUrl = import.meta.env['VITE_API_URL'] || '/api';
-  const token = session?.access_token;
-
-  // Fetch summary stats
-  const { data: stats } = useQuery({
+  const summary = useQuery({
     queryKey: ['analytics-summary'],
-    queryFn: async () => {
-      const res = await fetch(`${apiUrl}/analytics/summary`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = (await res.json()) as any;
-      return json.data || { todayMinutes: 0, streakDays: 0, weekProgress: [], pomodorosToday: 0 };
-    },
-    enabled: !!token,
+    queryFn: ({ signal }) =>
+      apiRequest<{ todayMinutes: number; streakDays: number; pomodorosToday: number }>(
+        '/analytics/summary',
+        { signal },
+      ),
   });
-
-  // Fetch achievements
-  const { data: achievements = [] } = useQuery({
+  const badges = useQuery({
     queryKey: ['analytics-achievements'],
-    queryFn: async () => {
-      const res = await fetch(`${apiUrl}/analytics/achievements`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = (await res.json()) as any;
-      return json.data || [];
-    },
-    enabled: !!token,
+    queryFn: ({ signal }) => apiRequest<Achievement[]>('/analytics/achievements', { signal }),
   });
+  const stats = summary.data;
+  const achievements = badges.data ?? [];
 
-  // Log completed pomodoro mutation
   const logPomodoroMutation = useMutation({
-    mutationFn: async (durationMinutes: number) => {
-      await fetch(`${apiUrl}/analytics/pomodoro`, {
+    mutationFn: (durationMinutes: number) =>
+      apiRequest('/analytics/pomodoro', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({ durationMinutes }),
-      });
-    },
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['analytics-summary'] });
       toast.success('Pomodoro session completed & recorded!');
@@ -103,13 +90,20 @@ export function AnalyticsPage() {
   const timeFormatted = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-heading font-bold text-text-default">Focus & Analytics</h1>
-        <p className="text-xs sm:text-sm text-text-secondary mt-1">
-          Structured Pomodoro intervals, habit consistency, and verified skill milestones.
+    <div className="workspace-page">
+      <header className="workspace-page-header">
+        <div>
+          <h1>Focus & Analytics</h1>
+          <p className="text-xs sm:text-sm text-text-secondary mt-1">
+            Structured Pomodoro intervals, habit consistency, and verified skill milestones.
+          </p>
+        </div>
+      </header>
+      {(summary.error || badges.error) && (
+        <p role="alert" className="text-danger">
+          {summary.error?.message ?? badges.error?.message}
         </p>
-      </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Pomodoro Widget (5 cols) */}
@@ -260,13 +254,12 @@ export function AnalyticsPage() {
                 Achievements & Badges
               </h2>
               <span className="text-2xs font-mono text-text-muted">
-                {achievements.filter((a: any) => a.isUnlocked).length} / {achievements.length}{' '}
-                unlocked
+                {achievements.filter((a) => a.isUnlocked).length} / {achievements.length} unlocked
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              {achievements.map((ach: any) => (
+              {achievements.map((ach) => (
                 <div
                   key={ach.id}
                   className={cn(

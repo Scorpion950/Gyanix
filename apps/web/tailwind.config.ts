@@ -124,7 +124,7 @@ export default {
       // Minimal — use surface layering in dark mode
       boxShadow: {
         'popover': '0 4px 24px -4px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06)',
-        'card': '0 8px 28px -18px rgba(48, 54, 100, .27), 0 2px 5px rgba(48, 54, 100, .035)',
+        'card': 'var(--shadow-workspace-card, 0 8px 28px -18px rgba(48, 54, 100, .27), 0 2px 5px rgba(48, 54, 100, .035))',
         'none': 'none',
       },
 

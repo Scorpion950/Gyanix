@@ -171,15 +171,20 @@ export function ProfilePage() {
             {profile.profession && <p className="capitalize">{caption(profile.profession)}</p>}
           </div>
           {isOwn && (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                update.reset();
-                setEditing(!editing);
-              }}
-            >
-              {editing ? 'Cancel edit' : 'Edit profile'}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" asChild>
+                <Link to="/settings/integrations">Integrations</Link>
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  update.reset();
+                  setEditing(!editing);
+                }}
+              >
+                {editing ? 'Cancel edit' : 'Edit profile'}
+              </Button>
+            </div>
           )}
         </header>
         {profile.bio && <p className="whitespace-pre-wrap break-words">{profile.bio}</p>}

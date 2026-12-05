@@ -24,6 +24,7 @@ healthRouter.get(
       supabaseAdmin.from('profiles').select('id').limit(0),
       supabaseAdmin.from('user_settings').select('playground_enabled,last_seen_at').limit(0),
       supabaseAdmin.from('posts').select('community_hidden').limit(0),
+      supabaseAdmin.from('youtube_integration').select('singleton').limit(0),
     ]);
     for (const check of checks) assertDb(check.error);
     res.json({ success: true, data: { status: 'ready' } });

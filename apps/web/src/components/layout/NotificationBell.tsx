@@ -1,7 +1,8 @@
+import * as Popover from '@radix-ui/react-popover';
 import { apiRequest } from '@/lib/api.ts';
 import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { supabase } from '@/lib/supabase.ts';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck, ExternalLink } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore.ts';
@@ -23,11 +24,12 @@ export function NotificationBell() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
 
   const userId = session?.user.id;
   useEffect(() => {
     if (!userId) return;
+    let active = true;
     const channel = supabase
       .channel(`notification-bell:${userId}`)
       .on(
@@ -43,8 +45,11 @@ export function NotificationBell() {
           void queryClient.invalidateQueries({ queryKey: ['notifications-list', userId] });
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (active) setRealtimeConnected(status === 'SUBSCRIBED');
+      });
     return () => {
+      active = false;
       void supabase.removeChannel(channel);
     };
   }, [queryClient, userId]);
@@ -54,7 +59,7 @@ export function NotificationBell() {
     queryFn: ({ signal }) =>
       apiRequest<{ count: number }>('/notifications/unread-count', { signal }),
     enabled: Boolean(userId),
-    refetchInterval: pollWithBackoff(30_000),
+    refetchInterval: pollWithBackoff(realtimeConnected ? 120_000 : 30_000),
     retry: false,
   });
 
@@ -77,19 +82,6 @@ export function NotificationBell() {
     mutationFn: (id: string) => apiRequest(`/notifications/${id}/read`, { method: 'PATCH' }),
     onSuccess: refresh,
   });
-
-  // Close on outside click
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    }
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isOpen]);
 
   const unreadCount = count.data?.count ?? 0;
   const notifications = list.data?.notifications ?? [];
@@ -117,30 +109,38 @@ export function NotificationBell() {
   }
 
   return (
-    <div className="relative" ref={containerRef}>
-      <button
-        onClick={() => setIsOpen((prev) => !prev)}
-        className={cn(
-          'relative flex items-center justify-center w-9 h-9 rounded-control',
-          'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
-          'transition-colors duration-micro focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-          isOpen && 'bg-surface-subtle text-text-default',
-        )}
-        aria-label="Notifications"
-        aria-expanded={isOpen}
-      >
-        <Bell size={18} strokeWidth={1.5} />
-        {unreadCount > 0 && (
-          <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-primary" />
-          </span>
-        )}
-      </button>
+    <Popover.Root open={isOpen} onOpenChange={setIsOpen}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          className={cn(
+            'relative flex items-center justify-center w-11 h-11 rounded-control',
+            'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
+            'transition-colors duration-micro focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+            isOpen && 'bg-surface-subtle text-text-default',
+          )}
+          aria-label="Notifications"
+          aria-expanded={isOpen}
+        >
+          <Bell size={18} strokeWidth={1.5} />
+          {unreadCount > 0 && (
+            <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-primary" />
+            </span>
+          )}
+        </button>
 
-      {/* Popover */}
-      {isOpen && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-card border border-border bg-surface-raised shadow-popover z-50 overflow-hidden">
+        {/* Popover */}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
+          aria-label="Notifications"
+          className="z-50 w-[min(24rem,calc(100vw-1.5rem))] overflow-hidden rounded-card border border-border bg-surface-raised shadow-popover"
+        >
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-surface">
             <div className="flex items-center gap-2">
@@ -166,7 +166,7 @@ export function NotificationBell() {
           </div>
 
           {/* List */}
-          <div className="max-h-96 overflow-y-auto divide-y divide-border/60">
+          <div className="max-h-[min(24rem,calc(100dvh-8rem))] overflow-y-auto divide-y divide-border/60">
             {list.error ? (
               <div className="space-y-2 p-5 text-sm" role="alert">
                 <p>{list.error.message}</p>
@@ -212,9 +212,9 @@ export function NotificationBell() {
               </>
             )}
           </div>
-        </div>
-      )}
-    </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

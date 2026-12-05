@@ -1,11 +1,17 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Check, Plus, Video } from 'lucide-react';
-import type { GenerateRoadmapInput } from '@gyanix/shared';
+import { Check, ChevronDown, Plus, Trash2, Video } from 'lucide-react';
+import {
+  normalizeLegacyMarkdown,
+  roadmapLanguages,
+  type GenerateRoadmapInput,
+} from '@gyanix/shared';
 import { apiRequest } from '@/lib/api.ts';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
+import { Markdown } from '@/components/ui/Markdown.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { formatDuration } from '@/lib/utils.ts';
 
@@ -42,18 +48,43 @@ export function RoadmapGeneratorView() {
   const [params, setParams] = useSearchParams();
   const [defaults, setDefaults] = useState<GenerateRoadmapInput | null>(null);
   const [formVersion, setFormVersion] = useState(0);
+  const [showGenerator, setShowGenerator] = useState<boolean>();
   const all = useQuery({
     queryKey: ['roadmaps'],
     queryFn: ({ signal }) => apiRequest<Roadmap[]>('/ai/roadmaps', { signal }),
   });
+  const [toDelete, setToDelete] = useState<Roadmap | null>(null);
   const activeId = params.get('id');
   const roadmap = all.data?.find((entry) => entry.id === activeId) ?? all.data?.[0];
   const create = useMutation({
     mutationFn: (input: GenerateRoadmapInput) =>
       apiRequest<Roadmap>('/ai/roadmap', { method: 'POST', body: JSON.stringify(input) }),
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      await cache.cancelQueries({ queryKey: ['roadmaps'] });
       cache.setQueryData<Roadmap[]>(['roadmaps'], (known = []) => [data, ...known]);
       setParams({ id: data.id });
+      setShowGenerator(false);
+      void cache.invalidateQueries({ queryKey: ['overview-roadmaps'] });
+    },
+  });
+  const generatorExpanded = showGenerator ?? !roadmap;
+
+  const remove = useMutation({
+    mutationFn: (id: string) =>
+      apiRequest<{ id: string }>(`/ai/roadmaps/${id}`, { method: 'DELETE' }),
+    onSuccess: async ({ id }) => {
+      await cache.cancelQueries({ queryKey: ['roadmaps'] });
+      const remaining = cache.setQueryData<Roadmap[]>(['roadmaps'], (list = []) =>
+        list.filter((item) => item.id !== id),
+      );
+      if (roadmap?.id === id)
+        setParams(remaining?.[0] ? { id: remaining[0].id } : {}, { replace: true });
+      cache.removeQueries({ queryKey: ['roadmap-videos', id] });
+      cache.setQueryData<Roadmap[]>(['overview-roadmaps'], (list) =>
+        list?.filter((item) => item.id !== id),
+      );
+      void cache.invalidateQueries({ queryKey: ['overview-roadmaps'] });
+      setToDelete(null);
     },
   });
 
@@ -70,6 +101,7 @@ export function RoadmapGeneratorView() {
       currentSkillLevel: String(input.get('level')) as GenerateRoadmapInput['currentSkillLevel'],
       weeklyHours: Number(input.get('hours')),
       targetWeeks: Number(input.get('weeks')),
+      outputLanguage: String(input.get('outputLanguage')) as GenerateRoadmapInput['outputLanguage'],
       ...(language && { language }),
     });
   }
@@ -81,11 +113,28 @@ export function RoadmapGeneratorView() {
           <p>Plan what to study next, find lectures, and track milestones.</p>
         </div>
       </header>
-      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(270px,.68fr)_minmax(0,1.32fr)]">
+      <div className="grid min-w-0 items-start gap-4 md:grid-cols-[minmax(16rem,.62fr)_minmax(0,1.38fr)]">
         <div className="min-w-0 space-y-4">
           <Card className="p-4 sm:p-5">
-            <form key={formVersion} className="space-y-3" onSubmit={generate}>
-              <h2 className="text-lg font-bold">Generate a roadmap</h2>
+            <h2 className="md:mb-3">
+              <span className="hidden text-lg font-semibold md:block">Generate a roadmap</span>
+              <button
+                type="button"
+                className="flex w-full items-center justify-between gap-2 rounded-control text-start text-base font-semibold md:hidden"
+                aria-expanded={generatorExpanded}
+                aria-controls="roadmap-generator"
+                onClick={() => setShowGenerator(!generatorExpanded)}
+              >
+                Generate a roadmap
+                <ChevronDown size={18} className={generatorExpanded ? 'rotate-180' : undefined} />
+              </button>
+            </h2>
+            <form
+              id="roadmap-generator"
+              key={formVersion}
+              className={generatorExpanded ? 'mt-3 space-y-3 md:mt-0' : 'hidden space-y-3 md:block'}
+              onSubmit={generate}
+            >
               <label className="grid gap-1">
                 Subject
                 <Input
@@ -144,22 +193,37 @@ export function RoadmapGeneratorView() {
                   />
                 </label>
               </div>
-              <label className="grid gap-1">
-                Video language
-                <select
-                  className="workspace-select"
-                  name="language"
-                  defaultValue={defaults?.language ?? ''}
-                >
-                  <option value="">Any language</option>
-                  <option value="en">English</option>
-                  <option value="hi">Hindi</option>
-                  <option value="es">Spanish</option>
-                  <option value="fr">French</option>
-                  <option value="de">German</option>
-                  <option value="ja">Japanese</option>
-                </select>
-              </label>
+              <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-2">
+                <label className="grid gap-1">
+                  Roadmap language
+                  <select
+                    className="workspace-select"
+                    name="outputLanguage"
+                    defaultValue={defaults?.outputLanguage ?? 'en'}
+                  >
+                    {Object.entries(roadmapLanguages).map(([code, label]) => (
+                      <option key={code} value={code}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-1">
+                  Lecture language
+                  <select
+                    className="workspace-select"
+                    name="language"
+                    defaultValue={defaults?.language ?? ''}
+                  >
+                    <option value="">Any language</option>
+                    {Object.entries(roadmapLanguages).map(([code, label]) => (
+                      <option key={code} value={code}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               {create.error && (
                 <p className="text-danger" role="alert">
                   {create.error.message}
@@ -182,15 +246,29 @@ export function RoadmapGeneratorView() {
               <p className="text-text-muted">Your saved roadmaps appear here.</p>
             )}
             {all.data?.map((row) => (
-              <button
-                type="button"
-                key={row.id}
-                aria-pressed={roadmap?.id === row.id}
-                className="workspace-list-row"
-                onClick={() => setParams({ id: row.id })}
-              >
-                {row.topic}
-              </button>
+              <div key={row.id} className="flex min-w-0 items-center gap-1">
+                <button
+                  type="button"
+                  aria-pressed={roadmap?.id === row.id}
+                  className="workspace-list-row min-w-0 [overflow-wrap:anywhere]"
+                  onClick={() => setParams({ id: row.id })}
+                >
+                  {row.topic}
+                </button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0 text-text-secondary hover:text-danger"
+                  aria-label={'Delete ' + row.topic}
+                  onClick={() => {
+                    remove.reset();
+                    setToDelete(row);
+                  }}
+                >
+                  <Trash2 size={16} />
+                </Button>
+              </div>
             ))}
           </Card>
         </div>
@@ -199,6 +277,7 @@ export function RoadmapGeneratorView() {
             key={roadmap.id}
             roadmap={roadmap}
             onRegenerate={() => {
+              setShowGenerator(true);
               setDefaults(
                 roadmap.preferences ?? {
                   topic: roadmap.topic,
@@ -215,11 +294,28 @@ export function RoadmapGeneratorView() {
             }}
           />
         ) : (
-          <Card className="min-w-0 p-6 text-text-secondary">
-            Generate or select a roadmap to see your plan.
+          <Card className="min-w-0 p-6 text-text-secondary" role="status">
+            {all.isPending
+              ? 'Loading roadmap plan…'
+              : create.isPending
+                ? 'Generating your roadmap…'
+                : 'Generate a roadmap to start planning.'}
           </Card>
         )}
       </div>
+      {toDelete && (
+        <ConfirmDialog
+          title={`Delete “${toDelete.topic}”?`}
+          description="The roadmap and its milestone progress will be removed. Collections and notes you created will be kept."
+          action="Delete roadmap"
+          onClose={() => setToDelete(null)}
+          onConfirm={() => {
+            if (!remove.isPending) remove.mutate(toDelete.id);
+          }}
+          pending={remove.isPending}
+          error={remove.error?.message}
+        />
+      )}
     </div>
   );
 }
@@ -231,6 +327,11 @@ function RoadmapDetail({ roadmap, onRegenerate }: { roadmap: Roadmap; onRegenera
   const [name, setName] = useState(roadmap.topic);
   const endpoint = `/ai/roadmaps/${roadmap.id}`;
   const done = roadmap.completed_stages ?? [];
+  const [openPhase, setOpenPhase] = useState(
+    () =>
+      roadmap.stages.find((stage) => !done.includes(stage.stageNumber))?.stageNumber ??
+      roadmap.stages[0]?.stageNumber,
+  );
   const update = useMutation({
     mutationFn: (input: { topic?: string; completed?: number[] }) =>
       apiRequest<Roadmap>(endpoint, { method: 'PATCH', body: JSON.stringify(input) }),
@@ -239,6 +340,7 @@ function RoadmapDetail({ roadmap, onRegenerate }: { roadmap: Roadmap; onRegenera
         list.map((entry) => (entry.id === data.id ? data : entry)),
       );
       setEditing(false);
+      void cache.invalidateQueries({ queryKey: ['overview-roadmaps'] });
     },
   });
   const createCollection = useMutation({
@@ -283,7 +385,7 @@ function RoadmapDetail({ roadmap, onRegenerate }: { roadmap: Roadmap; onRegenera
           {done.length} of {roadmap.stages.length} milestones complete
         </p>
         <progress
-          className="h-2 w-full accent-primary"
+          className="workspace-progress h-2 w-full"
           value={done.length}
           max={roadmap.stages.length || 1}
           aria-label="Roadmap progress"
@@ -321,68 +423,99 @@ function RoadmapDetail({ roadmap, onRegenerate }: { roadmap: Roadmap; onRegenera
             <h3 className="font-semibold">Prerequisites</h3>
             <ul className="list-disc pl-5 text-text-secondary">
               {roadmap.prerequisites.map((topic, index) => (
-                <li key={index}>{topic}</li>
+                <li key={index}>
+                  <Markdown text={normalizeLegacyMarkdown(topic)} />
+                </li>
               ))}
             </ul>
           </div>
         )}
       </Card>
-      {roadmap.stages.map((phase) => (
-        <Card key={phase.stageNumber} className="min-w-0 space-y-3 p-4 sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="font-mono text-xs text-text-muted">
-                Phase {phase.stageNumber}
-                {phase.hours ? ` · ${phase.hours} hours` : ''}
-              </p>
-              <h3 className="text-lg font-bold">{phase.title}</h3>
+      {roadmap.stages.map((phase) => {
+        const completed = done.includes(phase.stageNumber);
+        const expanded = openPhase === phase.stageNumber;
+        const panel = 'phase-' + roadmap.id + '-' + phase.stageNumber;
+        return (
+          <Card key={phase.stageNumber} className="min-w-0">
+            <h3>
+              <button
+                type="button"
+                className="roadmap-phase-trigger"
+                aria-expanded={expanded}
+                aria-controls={panel}
+                onClick={() => setOpenPhase(expanded ? undefined : phase.stageNumber)}
+              >
+                <span className="min-w-0">
+                  <span className="block text-xs font-medium text-text-muted">
+                    Phase {phase.stageNumber}
+                    {phase.hours ? ` · ${phase.hours} hours` : ''}
+                  </span>
+                  <span className="block break-words text-base font-semibold">{phase.title}</span>
+                </span>
+                {completed && (
+                  <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-success">
+                    <Check size={15} /> Complete
+                  </span>
+                )}
+                <ChevronDown size={18} className={expanded ? 'shrink-0 rotate-180' : 'shrink-0'} />
+              </button>
+            </h3>
+            <div id={panel} hidden={!expanded}>
+              {expanded && (
+                <div className="space-y-4 border-t border-border p-4 sm:p-5">
+                  <h4 className="font-semibold">Topics</h4>
+                  <ul className="list-disc space-y-1 pl-5 text-text-secondary">
+                    {phase.topics.map((topic, index) => (
+                      <li key={index}>
+                        <Markdown text={normalizeLegacyMarkdown(topic)} />
+                      </li>
+                    ))}
+                  </ul>
+                  <dl className="grid gap-2 text-sm">
+                    {(
+                      [
+                        ['Milestone', phase.milestone],
+                        ['Exercise', phase.exercise],
+                        ['Assessment idea', phase.assessment],
+                      ] as const
+                    ).map(
+                      ([label, value]) =>
+                        value && (
+                          <div key={label}>
+                            <dt className="font-semibold">{label}</dt>
+                            <dd className="text-text-secondary">
+                              <Markdown text={normalizeLegacyMarkdown(value)} />
+                            </dd>
+                          </div>
+                        ),
+                    )}
+                  </dl>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={update.isPending}
+                    aria-pressed={completed}
+                    onClick={() =>
+                      update.mutate({
+                        completed: completed
+                          ? done.filter((num) => num !== phase.stageNumber)
+                          : [...done, phase.stageNumber],
+                      })
+                    }
+                  >
+                    <Check size={16} /> {completed ? 'Mark incomplete' : 'Mark complete'}
+                  </Button>
+                  <Recommendations
+                    roadmapId={roadmap.id}
+                    defaultPath={roadmap.learning_path_id}
+                    phase={phase.stageNumber}
+                  />
+                </div>
+              )}
             </div>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={update.isPending}
-              aria-pressed={done.includes(phase.stageNumber)}
-              onClick={() =>
-                update.mutate({
-                  completed: done.includes(phase.stageNumber)
-                    ? done.filter((num) => num !== phase.stageNumber)
-                    : [...done, phase.stageNumber],
-                })
-              }
-            >
-              <Check size={16} />
-              {done.includes(phase.stageNumber) ? 'Completed' : 'Mark complete'}
-            </Button>
-          </div>
-          <ul className="list-disc space-y-1 pl-5 text-text-secondary">
-            {phase.topics.map((topic, index) => (
-              <li key={index}>{topic}</li>
-            ))}
-          </ul>
-          <dl className="grid gap-2 text-sm">
-            {(
-              [
-                ['Milestone', phase.milestone],
-                ['Exercise', phase.exercise],
-                ['Assessment idea', phase.assessment],
-              ] as const
-            ).map(
-              ([label, value]) =>
-                value && (
-                  <div key={label}>
-                    <dt className="font-semibold">{label}</dt>
-                    <dd className="text-text-secondary">{value}</dd>
-                  </div>
-                ),
-            )}
-          </dl>
-          <Recommendations
-            roadmapId={roadmap.id}
-            defaultPath={roadmap.learning_path_id}
-            phase={phase.stageNumber}
-          />
-        </Card>
-      ))}
+          </Card>
+        );
+      })}
       {roadmap.suggested_projects.length > 0 && (
         <Card className="space-y-3 p-5">
           <h3 className="font-bold">Suggested projects</h3>
@@ -390,7 +523,10 @@ function RoadmapDetail({ roadmap, onRegenerate }: { roadmap: Roadmap; onRegenera
             {roadmap.suggested_projects.map((project, index) => (
               <li key={index}>
                 <strong>{project.title}</strong>
-                <p className="text-text-secondary">{project.description}</p>
+                <Markdown
+                  text={normalizeLegacyMarkdown(project.description)}
+                  className="text-text-secondary"
+                />
               </li>
             ))}
           </ul>
@@ -410,6 +546,8 @@ function Recommendations({
   defaultPath?: string | null | undefined;
 }) {
   const [show, setShow] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const cache = useQueryClient();
   const [target, setTarget] = useState(defaultPath ?? '');
   const videos = useQuery({
     queryKey: ['roadmap-videos', roadmapId, phase],
@@ -431,8 +569,14 @@ function Recommendations({
     mutationFn: (id: string) =>
       apiRequest<{ id: string }>(`/learning-paths/${target}/lectures`, {
         method: 'POST',
-        body: JSON.stringify({ youtubeUrl: `https://youtu.be/${id}` }),
+        body: JSON.stringify({ youtubeUrl: 'https://youtu.be/' + id }),
       }),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: ['overview-paths'] });
+      void cache.invalidateQueries({ queryKey: ['own-collections'] });
+      void cache.invalidateQueries({ queryKey: ['learning-paths'] });
+      void cache.invalidateQueries({ queryKey: ['path-details', target] });
+    },
   });
   return (
     <div className="space-y-3 border-t border-border pt-3">
@@ -479,7 +623,7 @@ function Recommendations({
             </p>
           )}
           <ul className="divide-y divide-border">
-            {videos.data?.map((video) => (
+            {videos.data?.slice(0, showAll ? undefined : 3).map((video) => (
               <li key={video.youtubeVideoId} className="flex flex-wrap items-center gap-2 py-2">
                 <a
                   className="flex min-w-0 flex-1 items-center gap-2 hover:text-primary"
@@ -512,6 +656,16 @@ function Recommendations({
               </li>
             ))}
           </ul>
+          {(videos.data?.length ?? 0) > 3 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={showAll}
+              onClick={() => setShowAll(!showAll)}
+            >
+              {showAll ? 'Show fewer lectures' : 'View all lectures'}
+            </Button>
+          )}
         </>
       )}
     </div>

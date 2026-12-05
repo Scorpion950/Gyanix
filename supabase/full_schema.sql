@@ -25,6 +25,7 @@
 --   023_granular_profile_privacy.sql
 --   024_workspace_followup.sql
 --   025_data_api_access.sql
+--   026_youtube_integration.sql
 -- Run this complete file once or use the individual migrations. The two paths are alternatives.
 -- No demo seed is included. All schema changes and profile backfill commit together.
 
@@ -46,7 +47,7 @@ BEGIN
   SELECT string_agg(object_name, ', ' ORDER BY object_name) INTO collisions
   FROM (
     SELECT format('public.%I', name) AS object_name
-    FROM unnest(ARRAY['achievements', 'ai_roadmaps', 'ai_usage_logs', 'assessment_attempts', 'assessments', 'audit_logs', 'challenge_daily_logs', 'challenge_participants', 'challenges', 'code_snippets', 'coding_problems', 'coding_submissions', 'comments', 'communities', 'community_members', 'content_reports', 'conversation_participants', 'conversations', 'daily_learning_rollups', 'learning_paths', 'learning_sessions', 'message_reports', 'messages', 'notes', 'notes_collections', 'notifications', 'path_folders', 'path_items', 'post_bookmarks', 'post_likes', 'posts', 'practice_entries', 'profiles', 'project_applications', 'projects', 'roles', 'room_access', 'room_invitations', 'room_messages', 'room_participants', 'social_relationships', 'study_rooms', 'user_achievements', 'user_lecture_progress', 'user_path_progress', 'user_settings', 'videos']) AS names(name)
+    FROM unnest(ARRAY['achievements', 'ai_roadmaps', 'ai_usage_logs', 'assessment_attempts', 'assessments', 'audit_logs', 'challenge_daily_logs', 'challenge_participants', 'challenges', 'code_snippets', 'coding_problems', 'coding_submissions', 'comments', 'communities', 'community_members', 'content_reports', 'conversation_participants', 'conversations', 'daily_learning_rollups', 'learning_paths', 'learning_sessions', 'message_reports', 'messages', 'notes', 'notes_collections', 'notifications', 'path_folders', 'path_items', 'post_bookmarks', 'post_likes', 'posts', 'practice_entries', 'profiles', 'project_applications', 'projects', 'roles', 'room_access', 'room_invitations', 'room_messages', 'room_participants', 'social_relationships', 'study_rooms', 'user_achievements', 'user_lecture_progress', 'user_path_progress', 'user_settings', 'videos', 'youtube_integration']) AS names(name)
     WHERE to_regclass(format('public.%I', name)) IS NOT NULL
     UNION
     SELECT format('public.%I (type)', typname) FROM pg_type
@@ -2975,10 +2976,24 @@ INSERT INTO public.user_settings(user_id) SELECT id FROM auth.users ON CONFLICT 
 
 NOTIFY pgrst, 'reload schema';
 
+-- Migration 026_youtube_integration.sql
+
+CREATE TABLE public.youtube_integration (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  encrypted_key text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.youtube_integration ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.youtube_integration FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.youtube_integration TO service_role;
+
+NOTIFY pgrst, 'reload schema';
+
 DO $verify$
 BEGIN
   IF EXISTS (
-    SELECT 1 FROM unnest(ARRAY['achievements', 'ai_roadmaps', 'ai_usage_logs', 'assessment_attempts', 'assessments', 'audit_logs', 'challenge_daily_logs', 'challenge_participants', 'challenges', 'code_snippets', 'coding_problems', 'coding_submissions', 'comments', 'communities', 'community_members', 'content_reports', 'conversation_participants', 'conversations', 'daily_learning_rollups', 'learning_paths', 'learning_sessions', 'message_reports', 'messages', 'notes', 'notes_collections', 'notifications', 'path_folders', 'path_items', 'post_bookmarks', 'post_likes', 'posts', 'practice_entries', 'profiles', 'project_applications', 'projects', 'roles', 'room_access', 'room_invitations', 'room_messages', 'room_participants', 'social_relationships', 'study_rooms', 'user_achievements', 'user_lecture_progress', 'user_path_progress', 'user_settings', 'videos']) AS required(name)
+    SELECT 1 FROM unnest(ARRAY['achievements', 'ai_roadmaps', 'ai_usage_logs', 'assessment_attempts', 'assessments', 'audit_logs', 'challenge_daily_logs', 'challenge_participants', 'challenges', 'code_snippets', 'coding_problems', 'coding_submissions', 'comments', 'communities', 'community_members', 'content_reports', 'conversation_participants', 'conversations', 'daily_learning_rollups', 'learning_paths', 'learning_sessions', 'message_reports', 'messages', 'notes', 'notes_collections', 'notifications', 'path_folders', 'path_items', 'post_bookmarks', 'post_likes', 'posts', 'practice_entries', 'profiles', 'project_applications', 'projects', 'roles', 'room_access', 'room_invitations', 'room_messages', 'room_participants', 'social_relationships', 'study_rooms', 'user_achievements', 'user_lecture_progress', 'user_path_progress', 'user_settings', 'videos', 'youtube_integration']) AS required(name)
     LEFT JOIN pg_class table_def ON table_def.oid = to_regclass(format('public.%I', required.name))
     WHERE table_def.oid IS NULL OR NOT table_def.relrowsecurity
   ) THEN RAISE EXCEPTION 'Application table or RLS policy setup is incomplete.'; END IF;

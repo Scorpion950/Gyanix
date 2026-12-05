@@ -16,6 +16,7 @@ import { messagingRouter } from './routes/messaging.js';
 import { roomsRouter } from './routes/rooms.js';
 import { searchChallengesRouter } from './routes/searchChallenges.js';
 import { adminRouter } from './routes/admin.js';
+import { integrationsRouter } from './routes/integrations.js';
 import { env } from './config/env.js';
 
 export function createApp(): express.Application {
@@ -42,10 +43,10 @@ export function createApp(): express.Application {
   app.use(
     cors({
       origin: (origin, callback) => {
-        // Allow requests with no origin (mobile apps, curl) in development
+        // Non-browser requests still pass through the same route authorization.
         if (!origin || env.NODE_ENV === 'development') return callback(null, true);
         if (allowedOrigins.includes(origin)) return callback(null, true);
-        return callback(new Error(`CORS: origin ${origin} not allowed`));
+        return callback(null, false);
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -72,9 +73,12 @@ export function createApp(): express.Application {
   app.use('/api/rooms', roomsRouter);
   app.use('/api', searchChallengesRouter);
   app.use('/api/admin', adminRouter);
+  app.use('/api/integrations', integrationsRouter);
 
   // ─── Global error handler (must be last) ──────────────────────────────────
   app.use(errorHandler);
 
   return app;
 }
+
+export default createApp();

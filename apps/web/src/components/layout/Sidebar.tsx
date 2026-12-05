@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/ui/BrandLogo.tsx';
+import { ThemeToggle } from '@/components/ui/ThemeToggle.tsx';
 import { useUIStore } from '@/stores/uiStore.ts';
 import { cn } from '@/lib/utils.ts';
 import { useWorkspacePreferences } from '@/features/profile/useWorkspacePreferences.ts';
@@ -123,6 +124,10 @@ export function Sidebar() {
               </Dialog.Close>
             </div>
             <WorkspaceNav label="Mobile navigation" />
+            <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2">
+              <span className="font-medium text-text-secondary">Appearance</span>
+              <ThemeToggle />
+            </div>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

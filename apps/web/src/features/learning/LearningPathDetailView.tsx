@@ -395,7 +395,7 @@ export function LearningPathDetailView() {
           </Button>
         </div>
       )}
-      <Modal isOpen={Boolean(manage)} onClose={() => setManage(null)} maxWidth="max-w-xl">
+      <Modal title={manage === "import" ? "Import lectures" : "Reorder lectures"} isOpen={Boolean(manage)} onClose={() => setManage(null)} maxWidth="max-w-xl">
         <div className="max-h-[85dvh] w-full space-y-4 overflow-y-auto rounded-card border border-border bg-surface p-4 sm:p-6">
           <header className="flex items-center justify-between gap-2">
             <h2 className="font-bold">
@@ -798,7 +798,7 @@ export function LearningPathDetailView() {
       </div>
 
       {/* Add Lecture Modal */}
-      <Modal isOpen={isAddLectureOpen} onClose={() => setIsAddLectureOpen(false)}>
+      <Modal title="Add lecture" isOpen={isAddLectureOpen} onClose={() => setIsAddLectureOpen(false)}>
         <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
           <h2 className="text-lg font-heading font-bold text-text-default mb-1">Add Lecture</h2>
           <p className="text-xs text-text-secondary mb-4">
@@ -870,7 +870,7 @@ export function LearningPathDetailView() {
       </Modal>
 
       {/* Add Folder Modal */}
-      <Modal isOpen={isAddFolderOpen} onClose={() => setIsAddFolderOpen(false)}>
+      <Modal title="Add folder" isOpen={isAddFolderOpen} onClose={() => setIsAddFolderOpen(false)}>
         <Card className="w-full max-w-sm border border-border bg-surface p-6 shadow-popover">
           <h2 className="text-lg font-heading font-bold text-text-default mb-4">Create Folder</h2>
           <div className="space-y-4 text-xs">
@@ -905,7 +905,7 @@ export function LearningPathDetailView() {
       </Modal>
 
       {/* Replace Video Modal */}
-      <Modal isOpen={isReplaceOpen} onClose={() => setIsReplaceOpen(false)}>
+      <Modal title="Replace video" isOpen={isReplaceOpen} onClose={() => setIsReplaceOpen(false)}>
         <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
           <h2 className="text-lg font-heading font-bold text-text-default mb-1">Replace Video</h2>
           <p className="text-xs text-text-secondary mb-4">
@@ -947,7 +947,7 @@ export function LearningPathDetailView() {
       </Modal>
 
       {/* Edit Course Details Modal */}
-      <Modal isOpen={isEditPathOpen} onClose={() => setIsEditPathOpen(false)}>
+      <Modal title="Edit collection" isOpen={isEditPathOpen} onClose={() => setIsEditPathOpen(false)}>
         <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
           <h2 className="text-lg font-heading font-bold text-text-default mb-1">
             Edit Course Details
@@ -1010,7 +1010,7 @@ export function LearningPathDetailView() {
       </Modal>
 
       {/* Rename Folder Modal */}
-      <Modal isOpen={isEditFolderOpen} onClose={() => setIsEditFolderOpen(false)}>
+      <Modal title="Edit folder" isOpen={isEditFolderOpen} onClose={() => setIsEditFolderOpen(false)}>
         <Card className="w-full max-w-sm border border-border bg-surface p-6 shadow-popover">
           <h2 className="text-lg font-heading font-bold text-text-default mb-4">Rename Folder</h2>
           <div className="space-y-4 text-xs">
@@ -1044,7 +1044,7 @@ export function LearningPathDetailView() {
       </Modal>
 
       {/* Rename Lecture Title Modal */}
-      <Modal isOpen={isEditItemOpen} onClose={() => setIsEditItemOpen(false)}>
+      <Modal title="Edit lecture" isOpen={isEditItemOpen} onClose={() => setIsEditItemOpen(false)}>
         <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
           <h2 className="text-lg font-heading font-bold text-text-default mb-4">
             Edit Lecture Title

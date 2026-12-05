@@ -180,6 +180,18 @@
     @apply text-sm font-semibold;
   }
 
+  .workspace-content :where(h2) {
+    @apply text-lg;
+  }
+
+  .workspace-content :where(h3) {
+    @apply text-base;
+  }
+
+  .workspace-content :where(h4) {
+    @apply text-sm;
+  }
+
   /* ─── Focus Ring ────────────────────────────────────────────────────────── */
   /* Visible, 2px, 2px offset — WCAG 2.2 requirement */
   *:focus-visible {

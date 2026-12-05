@@ -3,6 +3,7 @@ import { getYouTubePlaylistId, getYouTubeVideoId } from '@gyanix/shared';
 import { supabaseAdmin } from '../config/supabase.js';
 import { createError } from '../middleware/errorHandler.js';
 import { assertDb } from './database.js';
+import { getYouTubeKey } from './youtubeCredentials.js';
 
 export interface YouTubeVideoMetadata {
   youtubeVideoId: string;
@@ -79,18 +80,12 @@ const unavailable = () =>
   createError('YouTube is temporarily unavailable. Try again later.', 503, 'YOUTUBE_UNAVAILABLE');
 
 async function dataApi<T>(
+  key: string,
   resource: string,
   query: Record<string, string>,
   schema: z.ZodType<T>,
   signal?: AbortSignal,
 ) {
-  const key = process.env['YOUTUBE_API_KEY']?.trim();
-  if (!key)
-    throw createError(
-      'Configure the YouTube Data API to use search and playlist import.',
-      503,
-      'YOUTUBE_NOT_CONFIGURED',
-    );
   const url = new URL(`https://www.googleapis.com/youtube/v3/${resource}`);
   url.search = new URLSearchParams(query).toString();
   let response: Response;
@@ -116,10 +111,13 @@ async function dataApi<T>(
         .map(({ reason }) => reason)
         .filter((reason): reason is string => Boolean(reason))
     : [];
-  if (!response.ok && reasons.some((reason) => configurationReasons.has(reason))) {
+  if (
+    !response.ok &&
+    (response.status === 401 || reasons.some((reason) => configurationReasons.has(reason)))
+  ) {
     throw createError(
       'YouTube rejected the server configuration. An administrator must check the YouTube Data API key and its restrictions.',
-      500,
+      503,
       'YOUTUBE_CONFIGURATION',
     );
   }
@@ -136,6 +134,17 @@ async function dataApi<T>(
   return parsed.data;
 }
 
+async function requireYouTubeKey() {
+  const key = await getYouTubeKey();
+  if (!key)
+    throw createError(
+      'An administrator can connect the YouTube Data API in Settings → Integrations to enable search and playlist imports.',
+      503,
+      'YOUTUBE_NOT_CONFIGURED',
+    );
+  return key;
+}
+
 export function parseIsoDuration(value: string) {
   const match = /^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(value);
   return match
@@ -146,9 +155,10 @@ export function parseIsoDuration(value: string) {
     : 0;
 }
 
-async function loadVideos(ids: string[], signal?: AbortSignal) {
+async function loadVideos(key: string, ids: string[], signal?: AbortSignal) {
   if (!ids.length) return [];
   const result = await dataApi(
+    key,
     'videos',
     { id: ids.join(','), part: 'snippet,contentDetails,status,statistics' },
     videoResponse,
@@ -171,8 +181,10 @@ async function loadVideos(ids: string[], signal?: AbortSignal) {
       isAvailable: true,
       publishedAt: item.snippet.publishedAt,
       language: item.snippet.defaultAudioLanguage ?? item.snippet.defaultLanguage,
-      views: Number(item.statistics?.viewCount ?? 0),
-      likes: Number(item.statistics?.likeCount ?? 0),
+      views:
+        item.statistics?.viewCount === undefined ? undefined : Number(item.statistics.viewCount),
+      likes:
+        item.statistics?.likeCount === undefined ? undefined : Number(item.statistics.likeCount),
     }));
 }
 
@@ -212,6 +224,15 @@ export const youtubeService = {
   extractVideoId: getYouTubeVideoId,
   extractPlaylistId: getYouTubePlaylistId,
   parseIsoDuration,
+  clearSearchCache: () => searchCache.clear(),
+  async validateKey(key: string) {
+    await dataApi(
+      key,
+      'videos',
+      { id: 'dQw4w9WgXcQ', part: 'id' },
+      z.object({ items: z.array(z.object({ id: mediaId })) }),
+    );
+  },
   async resolveVideo(input: string) {
     const id = getYouTubeVideoId(input);
     if (!id) throw createError('Enter a valid YouTube video link.', 400, 'INVALID_YOUTUBE_URL');
@@ -231,13 +252,23 @@ export const youtubeService = {
         isAvailable: true,
       } satisfies YouTubeVideoMetadata;
     }
-    if (!process.env['YOUTUBE_API_KEY']?.trim()) return lookupOEmbed(id);
     try {
-      const [video] = await loadVideos([id]);
+      const key = await getYouTubeKey();
+      if (!key) return lookupOEmbed(id);
+      const [video] = await loadVideos(key, [id]);
       if (!video) throw missingVideo();
       return video;
     } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'YOUTUBE_CONFIGURATION') {
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        [
+          'YOUTUBE_CONFIGURATION',
+          'YOUTUBE_QUOTA',
+          'YOUTUBE_UNAVAILABLE',
+          'DATABASE_SCHEMA_MISMATCH',
+        ].includes(String(error.code))
+      ) {
         return lookupOEmbed(id);
       }
       throw error;
@@ -246,23 +277,36 @@ export const youtubeService = {
 
   async upsertVideos(videos: YouTubeVideoMetadata[]) {
     const unique = [...new Map(videos.map((video) => [video.youtubeVideoId, video])).values()];
-    const { data, error } = await supabaseAdmin
-      .from('videos')
-      .upsert(
-        unique.map((video) => ({
-          youtube_video_id: video.youtubeVideoId,
-          title: video.title,
-          channel_title: video.channelTitle,
-          thumbnail_url: video.thumbnailUrl,
-          duration_seconds: video.durationSeconds,
-          is_available: video.isAvailable,
-          last_refreshed_at: new Date().toISOString(),
-        })),
-        { onConflict: 'youtube_video_id' },
-      )
-      .select('id, youtube_video_id');
-    assertDb(error);
-    return new Map((data ?? []).map((row) => [row.youtube_video_id as string, row.id as string]));
+    const ids = new Map<string, string>();
+    const batchSize = 500;
+    const refreshedAt = new Date().toISOString();
+    for (let start = 0; start < unique.length; start += batchSize) {
+      const batch = unique.slice(start, start + batchSize);
+      const { data, error } = await supabaseAdmin
+        .from('videos')
+        .upsert(
+          batch.map((video) => ({
+            youtube_video_id: video.youtubeVideoId,
+            title: video.title,
+            channel_title: video.channelTitle,
+            thumbnail_url: video.thumbnailUrl,
+            duration_seconds: video.durationSeconds,
+            is_available: video.isAvailable,
+            last_refreshed_at: refreshedAt,
+          })),
+          { onConflict: 'youtube_video_id' },
+        )
+        .select('id, youtube_video_id');
+      assertDb(error);
+      if (data?.length !== batch.length)
+        throw createError(
+          'The database did not return all imported video IDs.',
+          502,
+          'YOUTUBE_IMPORT_INCOMPLETE',
+        );
+      for (const row of data) ids.set(row.youtube_video_id, row.id);
+    }
+    return ids;
   },
 
   async getPlaylistVideos(input: string) {
@@ -271,8 +315,10 @@ export const youtubeService = {
       const video = await this.resolveVideo(input);
       return { title: video.title, videos: [video], skipped: 0 };
     }
-    const signal = AbortSignal.timeout(17_000);
+    const key = await requireYouTubeKey();
+    const signal = AbortSignal.timeout(45_000);
     const playlist = await dataApi(
+      key,
       'playlists',
       { id: playlistId, part: 'snippet,status' },
       z.object({
@@ -286,14 +332,20 @@ export const youtubeService = {
       signal,
     );
     const first = playlist.items[0];
-    if (!first || first.status.privacyStatus !== 'public')
-      throw createError('Enter a public YouTube playlist.', 422, 'YOUTUBE_PLAYLIST_UNAVAILABLE');
+    if (!first || !['public', 'unlisted'].includes(first.status.privacyStatus))
+      throw createError(
+        'Enter a public or unlisted YouTube playlist.',
+        422,
+        'YOUTUBE_PLAYLIST_UNAVAILABLE',
+      );
     const items: Array<{ id: string; position: number }> = [];
     let skipped = 0;
     let pageToken: string | undefined;
+    const visited = new Set<string>();
     const result = new Map<string, YouTubeVideoMetadata>();
     do {
       const page = await dataApi(
+        key,
         'playlistItems',
         {
           playlistId,
@@ -314,10 +366,12 @@ export const youtubeService = {
         items.push({ id: parsed.data, position: item.snippet.position });
         ids.push(parsed.data);
       }
-      for (const video of await loadVideos([...new Set(ids)], signal))
+      for (const video of await loadVideos(key, [...new Set(ids)], signal))
         result.set(video.youtubeVideoId, video);
       pageToken = page.nextPageToken;
-      if (items.length >= 5000 && pageToken)
+      if (pageToken && visited.has(pageToken)) throw unavailable();
+      if (pageToken) visited.add(pageToken);
+      if (items.length + skipped > 5000 || visited.size >= 100)
         throw createError(
           'This playlist exceeds YouTube’s 5,000-item limit.',
           422,
@@ -340,11 +394,13 @@ export const youtubeService = {
   },
 
   async search(query: string, language?: string) {
-    const key = JSON.stringify([query.toLowerCase(), language]);
-    const cached = searchCache.get(key);
+    const apiKey = await requireYouTubeKey();
+    const cacheKey = JSON.stringify([query.toLowerCase(), language]);
+    const cached = searchCache.get(cacheKey);
     if (cached && cached.until > Date.now()) return cached.videos;
     const signal = AbortSignal.timeout(6500);
     const results = await dataApi(
+      apiKey,
       'search',
       {
         part: 'snippet',
@@ -360,7 +416,7 @@ export const youtubeService = {
       signal,
     );
     const ids = results.items.map((item) => item.id.videoId);
-    const videos = await loadVideos(ids, signal);
+    const videos = await loadVideos(apiKey, ids, signal);
     const terms = query
       .toLowerCase()
       .split(/[^\p{L}\p{N}]+/u)
@@ -386,7 +442,7 @@ export const youtubeService = {
     };
     videos.sort((a, b) => score(b) - score(a));
     if (searchCache.size >= 200) searchCache.delete(searchCache.keys().next().value!);
-    searchCache.set(key, { until: Date.now() + 15 * 60_000, videos });
+    searchCache.set(cacheKey, { until: Date.now() + 15 * 60_000, videos });
     return videos;
   },
 };

@@ -1,3 +1,4 @@
+import { Markdown } from '@/components/ui/Markdown.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -368,9 +369,7 @@ function LecturePage({ itemId }: { itemId: string }) {
                     >
                       {formatTimestamp(saved.timestamp_seconds)}
                     </button>
-                    <p className="min-w-0 whitespace-pre-wrap break-words">
-                      {saved.content_markdown}
-                    </p>
+                    <Markdown text={saved.content_markdown} />
                   </li>
                 ))}
               </ul>
@@ -404,7 +403,7 @@ function LecturePage({ itemId }: { itemId: string }) {
                   {ask.error.message}
                 </p>
               )}
-              {ask.data && <p className="whitespace-pre-wrap break-words">{ask.data.answer}</p>}
+              {ask.data && <Markdown text={ask.data.answer} />}
             </Card>
           </div>
           <Card className="min-w-0 space-y-3 p-4">

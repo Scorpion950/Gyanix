@@ -46,7 +46,7 @@ export function errorHandler(err: any, req: Request, res: Response, _next: NextF
   if (statusCode >= 500 || (statusCode === 403 && err.databaseCode === '42501')) {
     const section =
       req.path.match(
-        /^\/api\/(admin|ai|analytics|auth|challenges|coding|feed|learning-paths|messages|notes|notifications|ready|rooms|search|users)(?:\/|$)/,
+        /^\/api\/(admin|ai|analytics|auth|challenges|coding|feed|integrations|learning-paths|messages|notes|notifications|ready|rooms|search|users)(?:\/|$)/,
       )?.[1] ?? 'other';
     const route = req.route?.path;
     const routeTemplate =
@@ -71,6 +71,7 @@ export function errorHandler(err: any, req: Request, res: Response, _next: NextF
     'YOUTUBE_NOT_CONFIGURED',
     'YOUTUBE_CONFIGURATION',
     'YOUTUBE_UNAVAILABLE',
+    'YOUTUBE_IMPORT_INCOMPLETE',
     'DATABASE_UNAVAILABLE',
     'DATABASE_SCHEMA_MISMATCH',
     'DATABASE_CONFIGURATION',

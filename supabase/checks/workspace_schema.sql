@@ -33,7 +33,11 @@ WITH markers(version, file, present) AS (
       has_table_privilege('authenticated',to_regclass('public.profiles'),'SELECT') AND
       has_table_privilege('service_role',to_regclass('public.posts'),'SELECT') AND
       has_table_privilege('authenticated',to_regclass('public.posts'),'SELECT') AND
-      has_column_privilege('authenticated',to_regclass('public.notifications'),'is_read','UPDATE'), false))
+      has_column_privilege('authenticated',to_regclass('public.notifications'),'is_read','UPDATE'), false)),
+    (26, '026_youtube_integration.sql', coalesce(
+      has_table_privilege('service_role',to_regclass('public.youtube_integration'),'SELECT') AND
+      NOT has_table_privilege('authenticated',to_regclass('public.youtube_integration'),'SELECT') AND
+      NOT has_table_privilege('anon',to_regclass('public.youtube_integration'),'SELECT'), false))
 )
 SELECT file, CASE WHEN present THEN 'present' ELSE 'missing' END AS status
 FROM markers

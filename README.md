@@ -33,7 +33,7 @@ Set `VITE_API_URL` to your deployed API URL ending in `/api` when the frontend a
 
 For a database error at startup, follow the [Supabase recovery procedure](docs/SUPABASE_RECOVERY.md).
 
-For a Supabase project without any Gyanix tables, run [`supabase/full_schema.sql`](supabase/full_schema.sql) once in SQL Editor. For an existing application schema, apply only its pending files from `supabase/migrations/` in order. Both paths include `025_data_api_access.sql`, which explicitly grants table access and creates missing application profiles for existing Auth accounts. Keep existing data and migration history.
+For a Supabase project without any Gyanix tables, run [`supabase/full_schema.sql`](supabase/full_schema.sql) once in SQL Editor. For an existing application schema, apply only its pending files from `supabase/migrations/` in order. `025_data_api_access.sql` grants table access and creates missing profiles for existing Auth accounts. `026_youtube_integration.sql` adds server-only credential storage for the shared YouTube connection. Keep existing data and migration history.
 
 Check that the `supabase_realtime` publication contains `notifications`, `messages`, `study_rooms`, `room_participants`, `room_messages`, and `room_invitations`. The migrations add these tables when the publication is available. Messages and rooms also refresh from the API if Realtime is disconnected.
 

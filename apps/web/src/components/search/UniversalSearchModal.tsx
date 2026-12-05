@@ -1,7 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, useEffect } from 'react';
+import { Modal } from '@/components/ui/Modal.tsx';
 import { useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import {
   Search,
   BookOpen,
@@ -35,49 +34,18 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  // Global ESC listener with capture phase so it works anywhere clicked
-  useEffect(() => {
-    if (!isOpen) return;
-
-    // Prevent background scrolling
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    setTimeout(() => inputRef.current?.focus(), 50);
-    setQuery('');
-    setResults([]);
-    setSearchError('');
-    setSelectedIndex(0);
-
-    const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-
-    // Use capture phase (true) on both window and document so ESC is caught regardless of what element currently has focus
-    window.addEventListener('keydown', handleGlobalKeyDown, true);
-    document.addEventListener('keydown', handleGlobalKeyDown, true);
-    return () => {
-      document.body.style.overflow = originalOverflow;
-      window.removeEventListener('keydown', handleGlobalKeyDown, true);
-      document.removeEventListener('keydown', handleGlobalKeyDown, true);
-    };
-  }, [isOpen, onClose]);
-
   // Debounced search
   useEffect(() => {
-    if (!query.trim()) {
+    if (!isOpen || query.trim().length < 2) {
+      setLoading(false);
       setResults([]);
       setSearchError('');
       return;
     }
 
     const controller = new AbortController();
+    setLoading(true);
+    setResults([]);
     const timer = setTimeout(async () => {
       setLoading(true);
       setSearchError('');
@@ -103,13 +71,10 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [isOpen, query]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-    } else if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSelectedIndex((prev) => (prev < results.length - 1 ? prev + 1 : prev));
     } else if (e.key === 'ArrowUp') {
@@ -197,33 +162,16 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
     },
   ];
 
-  if (!isOpen || typeof document === 'undefined') return null;
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[999] flex min-h-dvh items-start justify-center overflow-y-auto bg-black/35 px-3 pt-4 backdrop-blur-md sm:px-4 sm:pt-16"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
-
-      <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: -10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96, y: -10 }}
-        className="relative z-10 flex max-h-[calc(100dvh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-surface-raised shadow-2xl sm:max-h-[calc(100dvh-5rem)]"
-        onClick={(e) => e.stopPropagation()}
-      >
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title="Search Gyanix" maxWidth="max-w-2xl">
+      <div className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-modal border border-border bg-surface-raised shadow-popover">
         {/* Search Input Bar (Rounded Pill Container) */}
         <div className="p-4 border-b border-border/60">
           <div className="flex items-center gap-3 px-4 py-2.5 rounded-full border border-border/80 bg-surface focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 transition-all">
             <Search className="w-4 h-4 text-text-muted shrink-0" />
             <input
               aria-label="Search Gyanix"
-              ref={inputRef}
+              data-initial-focus
               type="text"
               placeholder="Search learning paths, problems, notes, roadmaps, communities, projects, users..."
               value={query}
@@ -231,17 +179,20 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
               onKeyDown={handleKeyDown}
               className="w-full bg-transparent text-sm text-text border-none outline-none focus:outline-none focus:ring-0 placeholder:text-text-muted"
             />
-            {loading ? (
-              <Loader2 className="w-4 h-4 animate-spin text-primary shrink-0" />
-            ) : (
-              <button
-                onClick={onClose}
-                className="px-2 py-0.5 rounded-full text-2xs font-mono border border-border bg-surface-subtle text-text-muted hover:text-text-default hover:bg-surface transition-colors cursor-pointer shrink-0"
-                title="Press ESC to close"
-              >
-                ESC
-              </button>
+            {loading && (
+              <Loader2
+                className="size-4 shrink-0 animate-spin text-primary"
+                aria-label="Searching"
+              />
             )}
+            <button
+              onClick={onClose}
+              className="px-2 py-0.5 rounded-full text-2xs font-mono border border-border bg-surface-subtle text-text-muted hover:text-text-default hover:bg-surface transition-colors cursor-pointer shrink-0"
+              aria-label="Close search"
+              title="Press Escape to close"
+            >
+              ESC
+            </button>
           </div>
         </div>
 
@@ -271,7 +222,7 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
               {searchError}
             </div>
           )}
-          {query.trim() && results.length === 0 && !loading && !searchError && (
+          {query.trim().length >= 2 && results.length === 0 && !loading && !searchError && (
             <div className="p-8 text-center text-xs text-text-muted">
               No matching learning resources found for "{query}". Try a different keyword or click
               one of the pills above.
@@ -280,10 +231,6 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
 
           {!query.trim() && (
             <div className="p-3 space-y-2">
-              <div className="px-2 pt-1 pb-2 flex items-center justify-between text-2xs font-semibold text-text-muted uppercase tracking-wider">
-                <span>Recommended Quick Jumps</span>
-                <span className="font-normal lowercase">Click to open</span>
-              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {quickRecommendations.map((rec) => (
                   <button
@@ -351,16 +298,14 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
         </div>
 
         {/* Keyboard Footer */}
-        <div className="px-4 py-2 border-t border-border bg-surface-subtle/50 flex items-center justify-between text-2xs text-text-muted">
+        <div className="hidden items-center border-t border-border px-4 py-2 text-xs text-text-muted md:flex">
           <div className="flex items-center gap-3">
             <span>↑↓ Navigate</span>
             <span>↵ Select</span>
             <span>ESC Close</span>
           </div>
-          <span>Gyanix Universal Search</span>
         </div>
-      </motion.div>
-    </div>,
-    document.body,
+      </div>
+    </Modal>
   );
 }

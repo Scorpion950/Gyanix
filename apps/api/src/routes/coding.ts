@@ -14,6 +14,7 @@ import {
   CreateSnippetSchema,
   UpdateSnippetSchema,
   AICodingAssistSchema,
+  normalizeLegacyMarkdown,
 } from '@gyanix/shared';
 
 export const codingRouter = Router();
@@ -68,7 +69,14 @@ codingRouter.get(
     try {
       const slug = String(req.params['slug']);
       const problem = await codingService.getProblemBySlug(slug);
-      res.json({ success: true, data: problem });
+      res.json({
+        success: true,
+        data: {
+          ...problem,
+          description: normalizeLegacyMarkdown(problem.description),
+          hints: problem.hints?.map(normalizeLegacyMarkdown) ?? [],
+        },
+      });
     } catch (err) {
       next(err);
     }
@@ -218,7 +226,7 @@ codingRouter.post(
     try {
       const input = AICodingAssistSchema.parse(req.body);
       const result = await codingService.aiCodingAssist(input);
-      res.json({ success: true, data: result });
+      res.json({ success: true, data: { ...result, content: normalizeLegacyMarkdown(result.content) } });
     } catch (err) {
       next(err);
     }

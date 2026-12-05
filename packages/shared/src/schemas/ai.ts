@@ -7,6 +7,15 @@ export const DoubtQuerySchema = z.object({
   contextSnippet: z.string().max(2000).optional(),
 });
 
+export const roadmapLanguages = {
+  en: 'English',
+  hi: 'Hindi',
+  es: 'Spanish',
+  fr: 'French',
+  de: 'German',
+  ja: 'Japanese',
+} as const;
+
 export const GenerateRoadmapSchema = z.object({
   topic: z.string().trim().min(2).max(120),
   targetRole: z.string().trim().max(100).optional(),
@@ -15,6 +24,7 @@ export const GenerateRoadmapSchema = z.object({
     .default('beginner'),
   weeklyHours: z.number().int().min(1).max(80).default(5),
   targetWeeks: z.number().int().min(1).max(104).default(8),
+  outputLanguage: z.enum(['en', 'hi', 'es', 'fr', 'de', 'ja']).default('en'),
   language: z
     .string()
     .regex(/^[a-z]{2}$/)
@@ -41,7 +51,7 @@ export const SubmitAssessmentSchema = z.object({
 });
 
 export type DoubtQueryInput = z.infer<typeof DoubtQuerySchema>;
-export type GenerateRoadmapInput = z.infer<typeof GenerateRoadmapSchema>;
+export type GenerateRoadmapInput = z.input<typeof GenerateRoadmapSchema>;
 export type AssessmentQuestionType = z.infer<typeof AssessmentQuestionTypeSchema>;
 export type AssessmentQuestion = z.infer<typeof AssessmentQuestionSchema>;
 export type SubmitAssessmentInput = z.infer<typeof SubmitAssessmentSchema>;
