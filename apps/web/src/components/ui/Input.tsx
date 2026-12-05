@@ -4,10 +4,10 @@ import { cn } from "@/lib/utils";
 
 const inputWrapperVariants = cva(
   [
-    "relative flex items-center w-full min-h-[40px]",
+    "relative flex items-center w-full min-h-[44px]",
     "rounded-control border bg-surface",
     "transition-colors duration-micro",
-    "focus-within:ring-1 focus-within:ring-primary focus-within:border-primary",
+    "focus-within:ring-[3px] focus-within:ring-primary/15 focus-within:border-primary",
   ],
   {
     variants: {

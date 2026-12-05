@@ -1,20 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
-import { Eye, EyeOff, Loader2, Check, X } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Check, X, Sparkles } from 'lucide-react';
 import { Github } from '@/components/icons/BrandIcons.tsx';
 import { RegisterSchema, type RegisterInput } from '@gyanix/shared';
-import { supabase } from '@/lib/supabase.ts';
+import { supabase, authConfigured, isAuthNetworkError } from '@/lib/supabase.ts';
+import { useAuthStore } from '@/stores/authStore.ts';
 import { cn } from '@/lib/utils.ts';
 import { useQuery } from '@tanstack/react-query';
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const setSession = useAuthStore((state) => state.setSession);
   const [showPassword, setShowPassword] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<'google' | 'github' | null>(null);
   const [usernameInput, setUsernameInput] = useState('');
+  const [signupNotice, setSignupNotice] = useState('');
+  const [signupError, setSignupError] = useState('');
 
   const {
     register,
@@ -29,72 +33,122 @@ export function RegisterPage() {
   const password = watch('password', '');
   const username = watch('username', '');
 
+  // Wait for typing to pause before hitting the username availability endpoint.
+  useEffect(() => {
+    const timer = setTimeout(() => setUsernameInput(username), 350);
+    return () => clearTimeout(timer);
+  }, [username]);
+
   // Debounced username availability check
   const { data: usernameCheck, isFetching: checkingUsername } = useQuery({
-    queryKey: ['username-check', username],
+    queryKey: ['username-check', usernameInput],
     queryFn: async () => {
-      if (!username || username.length < 3) return null;
+      if (!usernameInput || usernameInput.length < 3) return null;
       const apiUrl = (import.meta.env['VITE_API_URL'] as string) || '/api';
-      const res = await fetch(`${apiUrl}/users/check-username/${username}`);
+      const res = await fetch(`${apiUrl}/users/check-username/${encodeURIComponent(usernameInput)}`);
+      if (!res.ok) return null;
       const json = await res.json() as { success: boolean; data?: { available: boolean } };
-      return json.data?.available ?? null;
+      return json.success ? json.data?.available ?? null : null;
     },
-    enabled: username.length >= 3,
+    enabled: usernameInput.length >= 3 && /^[a-zA-Z0-9_-]+$/.test(usernameInput),
     staleTime: 10_000,
+    retry: false,
   });
 
   const passwordStrength = getPasswordStrength(password);
 
   async function handleEmailRegister(data: RegisterInput) {
-    const { error } = await supabase.auth.signUp({
-      email: data.email,
-      password: data.password,
-      options: {
-        data: {
-          full_name: data.displayName,
-          preferred_username: data.username,
-        },
-        emailRedirectTo: `${window.location.origin}/dashboard`,
-      },
-    });
-
-    if (error) {
-      if (error.message.includes('already registered') || error.message.includes('already exists')) {
-        toast.error('An account with this email already exists. Try signing in instead.');
-      } else if (error.message.includes('rate limit')) {
-        toast.error('Too many sign-up attempts. Please wait a few minutes and try again.');
-      } else {
-        toast.error('Account creation failed. Please try again.');
-      }
+    setSignupError('');
+    setSignupNotice('');
+    if (!authConfigured) {
+      setSignupError(import.meta.env.DEV ? 'Authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in apps/web/.env, then restart the frontend.' : 'Account creation is temporarily unavailable. Please contact the site owner.');
       return;
     }
+    try {
+      const cleanEmail = data.email.trim();
+      const cleanDisplayName = data.displayName.trim();
+      const cleanUsername = data.username.trim();
+      const { data: result, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password: data.password,
+        options: {
+          data: {
+            full_name: cleanDisplayName,
+            display_name: cleanDisplayName,
+            preferred_username: cleanUsername,
+            username: cleanUsername,
+          },
+          emailRedirectTo: `${window.location.origin}/dashboard`,
+        },
+      });
 
-    toast.success('Account created! Check your email to verify your address.');
-    navigate('/dashboard', { replace: true });
+      if (error) {
+        let message = 'Account creation is temporarily unavailable. Please try later.';
+        const reason = error.message.toLowerCase();
+        if (isAuthNetworkError(error)) {
+          message = import.meta.env.DEV
+            ? 'Cannot reach the Supabase project in apps/web/.env. Verify VITE_SUPABASE_URL points to a live Supabase project and check your connection.'
+            : 'Could not connect to authentication. Please check your connection and try again.';
+        } else if (reason.includes('already registered') || reason.includes('already exists')) message = 'An account with this email already exists. Try signing in.';
+        else if (error.status === 429 || reason.includes('rate limit')) message = 'Too many attempts. Please wait a few minutes before trying again.';
+        else if (reason.includes('invalid') && reason.includes('email')) message = 'This email address was rejected. Please check it and try again.';
+        else if (reason.includes('password')) message = 'Password rejected. Try a longer, unique password with an uppercase letter and a number.';
+        else if (reason.includes('signups not allowed') || reason.includes('signup is disabled')) message = 'Email sign-up is currently disabled for this project. Please contact the site owner.';
+        else if (reason.includes('database error') || reason.includes('saving new user')) message = 'Supabase could not save your account. The site owner needs to check Auth logs and database signup triggers.';
+        else if (error.status && error.status >= 500) message = import.meta.env.DEV ? `Supabase sign-up failed (${error.status}). Check Auth logs, SMTP settings, and profile triggers.` : 'The account service is temporarily unavailable. Please try later.';
+        setSignupError(message);
+        toast.error(message);
+        return;
+      }
+
+      if (result.session) {
+        setSession(result.session);
+        toast.success('Welcome to Gyanix!');
+        navigate('/dashboard', { replace: true });
+      } else if (result.user && Array.isArray(result.user.identities) && result.user.identities.length === 0) {
+        setSignupNotice('An account with this email may already exist or is awaiting verification. Check your inbox or try signing in.');
+      } else {
+        setSignupNotice('Check your email for a confirmation link. Once verified, come back and sign in.');
+      }
+    } catch {
+      setSignupError('Could not connect to authentication. Please check your connection and try again.');
+    }
   }
 
   async function handleOAuth(provider: 'google' | 'github') {
+    if (!authConfigured) {
+      setSignupError(import.meta.env.DEV ? 'Add your Supabase public settings in apps/web/.env to enable social sign-in.' : 'Account creation is temporarily unavailable.');
+      return;
+    }
     setOauthLoading(provider);
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider,
-      options: { redirectTo: `${window.location.origin}/dashboard` },
-    });
-    if (error) {
-      toast.error(`Could not sign up with ${provider === 'google' ? 'Google' : 'GitHub'}. Please try again.`);
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: { redirectTo: `${window.location.origin}/dashboard` },
+      });
+      if (error) {
+        toast.error(`Could not sign up with ${provider === 'google' ? 'Google' : 'GitHub'}. Please try again.`);
+        setOauthLoading(null);
+      }
+    } catch {
+      toast.error('Could not connect to the sign-in provider. Please try again.');
       setOauthLoading(null);
     }
   }
 
   return (
-    <div>
+    <div className="auth-content">
       <div className="mb-8">
+        <span className="auth-form-badge"><Sparkles size={14}/> JOIN GYANIX</span>
         <h1 className="text-2xl font-heading font-bold text-text-default mb-2">
-          Create your account
+          Create your space.
         </h1>
-        <p className="text-sm text-text-secondary">
-          Free forever. No credit card required.
+        <p className="auth-intro">
+          Create your learning space, organize your goals, and grow with others.
         </p>
       </div>
+
+      {!authConfigured && <p className="auth-error mb-5" role="status">{import.meta.env.DEV ? 'Sign-up needs your Supabase project settings. Add the public URL and anon key to apps/web/.env and restart the frontend.' : 'Account creation is currently unavailable. Please contact the site owner.'}</p>}
 
       {/* OAuth first */}
       <div className="space-y-3 mb-6">
@@ -108,9 +162,11 @@ export function RegisterPage() {
         {/* Display name */}
         <FormField label="Your name" error={errors.displayName?.message}>
           <input
+            id="your-name"
             {...register('displayName')}
             type="text"
             autoComplete="name"
+            aria-invalid={!!errors.displayName}
             placeholder="Ada Lovelace"
             className={inputClass(!!errors.displayName)}
           />
@@ -120,9 +176,11 @@ export function RegisterPage() {
         <FormField label="Username" error={errors.username?.message}>
           <div className="relative">
             <input
+              id="username"
               {...register('username')}
               type="text"
               autoComplete="username"
+              aria-invalid={!!errors.username}
               placeholder="ada_lovelace"
               className={cn(inputClass(!!errors.username), 'pr-9')}
             />
@@ -147,9 +205,11 @@ export function RegisterPage() {
         {/* Email */}
         <FormField label="Email address" error={errors.email?.message}>
           <input
+            id="email-address"
             {...register('email')}
             type="email"
             autoComplete="email"
+            aria-invalid={!!errors.email}
             placeholder="you@example.com"
             className={inputClass(!!errors.email)}
           />
@@ -159,16 +219,18 @@ export function RegisterPage() {
         <FormField label="Password" error={errors.password?.message}>
           <div className="relative">
             <input
+              id="password"
               {...register('password')}
               type={showPassword ? 'text' : 'password'}
               autoComplete="new-password"
+              aria-invalid={!!errors.password}
               placeholder="Create a strong password"
               className={cn(inputClass(!!errors.password), 'pr-10')}
             />
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-default transition-colors"
+              className="absolute right-1 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-control text-text-muted hover:text-text-default transition-colors"
               aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -195,11 +257,14 @@ export function RegisterPage() {
           )}
         </FormField>
 
+        {signupError && <p role="alert" className="auth-error rounded-control bg-danger/10 p-3 text-xs text-danger">{signupError}</p>}
+        {signupNotice && <p role="status" className="auth-notice rounded-control bg-success/10 p-3 text-xs text-success">{signupNotice}</p>}
+
         <button
           type="submit"
           disabled={isSubmitting || usernameCheck === false}
           className={cn(
-            'w-full h-10 rounded-control font-medium text-sm',
+            'auth-submit w-full min-h-11 rounded-control font-medium text-sm',
             'bg-primary text-primary-foreground',
             'hover:bg-primary/90 active:bg-primary/80',
             'transition-colors duration-micro',
@@ -215,14 +280,10 @@ export function RegisterPage() {
           )}
         </button>
 
-        <p className="text-2xs text-center text-text-muted">
-          By creating an account, you agree to our{' '}
-          <a href="/terms" className="text-primary hover:underline">Terms</a> and{' '}
-          <a href="/privacy" className="text-primary hover:underline">Privacy Policy</a>.
-        </p>
+        <p className="text-2xs text-center text-text-muted">Use a unique password. Your credentials are handled securely by the authentication provider.</p>
       </form>
 
-      <p className="mt-6 text-center text-xs text-text-muted">
+      <p className="auth-switch mt-6 text-center text-xs text-text-muted">
         Already have an account?{' '}
         <Link to="/login" className="text-primary hover:underline font-medium">
           Sign in
@@ -236,7 +297,7 @@ export function RegisterPage() {
 
 function inputClass(hasError: boolean) {
   return cn(
-    'w-full h-10 px-3 rounded-control text-sm bg-background border',
+    'auth-field-input w-full h-10 px-3 rounded-control text-sm bg-background border',
     'text-text-default placeholder:text-text-muted',
     'transition-colors duration-micro focus:outline-none',
     'focus:ring-2 focus:ring-primary focus:ring-offset-0',
@@ -247,7 +308,7 @@ function inputClass(hasError: boolean) {
 function FormField({ label, error: _err, children }: { label: string; error?: string | undefined; children: React.ReactNode }) {
   return (
     <div>
-      <label className="block text-xs font-medium text-text-secondary mb-1.5">{label}</label>
+      <label htmlFor={label.toLowerCase().replace(/\s+/g, '-')} className="auth-field-label block text-xs font-medium text-text-secondary mb-1.5">{label}</label>
       {children}
       {_err && <p className="mt-1 text-xs text-danger" role="alert">{_err}</p>}
     </div>
@@ -256,12 +317,12 @@ function FormField({ label, error: _err, children }: { label: string; error?: st
 
 function Divider() {
   return (
-    <div className="relative my-6">
+    <div className="auth-divider relative my-6">
       <div className="absolute inset-0 flex items-center">
         <div className="w-full border-t border-border" />
       </div>
       <div className="relative flex justify-center">
-        <span className="px-3 bg-background text-xs text-text-muted">or sign up with email</span>
+        <span className="auth-divider-label px-3 bg-background text-xs text-text-muted">or sign up with email</span>
       </div>
     </div>
   );
@@ -274,7 +335,7 @@ function OAuthButton({ provider, loading, onClick }: { provider: 'google' | 'git
       onClick={onClick}
       disabled={loading}
       className={cn(
-        'w-full h-10 rounded-control border border-border bg-surface',
+        'auth-oauth-button w-full min-h-11 rounded-control border border-border bg-surface',
         'text-sm text-text-default font-medium',
         'flex items-center justify-center gap-2.5',
         'hover:bg-surface-subtle transition-colors duration-micro',

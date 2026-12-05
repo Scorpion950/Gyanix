@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -80,6 +81,15 @@ const navGroups: NavGroup[] = [
 
 export function Sidebar() {
   const { sidebarCollapsed, toggleSidebar, mobileMenuOpen, setMobileMenuOpen } = useUIStore();
+  const location = useLocation();
+
+  useEffect(() => { setMobileMenuOpen(false); }, [location.pathname, setMobileMenuOpen]);
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMobileMenuOpen(false); };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [mobileMenuOpen, setMobileMenuOpen]);
 
   return (
     <>
@@ -104,7 +114,7 @@ export function Sidebar() {
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ duration: 0.28, ease: [0, 0, 0.2, 1] }}
-              className="relative w-72 max-w-[85vw] h-full bg-surface border-r border-border flex flex-col shadow-2xl overflow-hidden"
+              className="relative w-80 max-w-[85vw] h-dvh bg-surface border-r border-border flex flex-col shadow-2xl overflow-hidden"
               aria-label="Mobile navigation"
             >
               {/* Mobile Header with Logo Link & Close */}
@@ -120,7 +130,7 @@ export function Sidebar() {
                 </Link>
                 <button
                   onClick={() => setMobileMenuOpen(false)}
-                  className="p-1.5 rounded-control text-text-muted hover:text-text-default hover:bg-surface-subtle transition-colors"
+                  className="flex h-11 w-11 items-center justify-center rounded-control text-text-muted hover:text-text-default hover:bg-surface-subtle transition-colors"
                   aria-label="Close menu"
                 >
                   <X size={18} />
@@ -128,7 +138,7 @@ export function Sidebar() {
               </div>
 
               {/* Navigation list */}
-              <nav className="flex-1 overflow-y-auto py-4 px-3" aria-label="Mobile sidebar navigation">
+              <nav className="flex-1 overflow-y-auto py-4 px-3 pb-[max(2rem,env(safe-area-inset-bottom))]" aria-label="Mobile sidebar navigation">
                 {navGroups.map((group) => (
                   <div key={group.label} className="mb-4">
                     <p className="px-2 mb-1.5 text-2xs font-semibold uppercase tracking-widest text-text-muted">
@@ -155,16 +165,16 @@ export function Sidebar() {
       {/* Desktop sidebar */}
       <motion.aside
         initial={false}
-        animate={{ width: sidebarCollapsed ? 72 : 264 }}
+        animate={{ width: sidebarCollapsed ? 76 : 270 }}
         transition={{ duration: 0.32, ease: [0, 0, 0.2, 1] }}
         className={cn(
           'hidden lg:flex flex-col flex-shrink-0 h-full',
-          'bg-surface border-r border-border overflow-hidden',
+          'workspace-sidebar bg-surface border-r border-border/70 overflow-hidden',
         )}
         aria-label="Main navigation"
       >
         {/* Logo */}
-        <div className="flex items-center h-14 px-4 border-b border-border flex-shrink-0">
+        <div className="flex items-center h-[72px] px-5 border-b border-border/70 flex-shrink-0">
           <Link to="/dashboard" className="flex items-center gap-2 focus:outline-none" title="Go to Dashboard">
             <GyanixLogoMark size={30} className="flex-shrink-0" />
             <AnimatePresence>
@@ -184,11 +194,11 @@ export function Sidebar() {
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto py-4 px-2" aria-label="Sidebar navigation">
+        <nav className="flex-1 overflow-y-auto py-5 px-3" aria-label="Sidebar navigation">
           {navGroups.map((group) => (
-            <div key={group.label} className="mb-4">
+            <div key={group.label} className="mb-5">
               {!sidebarCollapsed && (
-                <p className="px-2 mb-1 text-2xs font-semibold uppercase tracking-widest text-text-muted">
+                <p className="px-3 mb-2 text-[10px] font-extrabold uppercase tracking-[.17em] text-text-muted">
                   {group.label}
                 </p>
               )}
@@ -276,11 +286,11 @@ function SidebarNavItem({ item, collapsed, onNavigate }: SidebarNavItemProps) {
         to={item.to}
         onClick={onNavigate}
         className={cn(
-          'flex items-center gap-3 px-2 h-9 rounded-control',
+          'flex items-center gap-3 px-3 min-h-11 rounded-control',
           'transition-colors duration-micro focus-visible:outline-none',
           'focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1',
           isActive
-            ? 'bg-primary/10 text-primary font-medium'
+            ? 'bg-[#e9ebff] text-[#464eaa] font-bold shadow-[inset_0_0_0_1px_#dce0ff] dark:bg-primary/15 dark:text-primary dark:shadow-none'
             : 'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
           collapsed && 'justify-center',
         )}
@@ -292,7 +302,7 @@ function SidebarNavItem({ item, collapsed, onNavigate }: SidebarNavItemProps) {
           strokeWidth={1.5}
           className={cn('flex-shrink-0', isActive && 'text-primary')}
         />
-        {!collapsed && <span className="text-xs">{item.label}</span>}
+        {!collapsed && <span className="text-[13px]">{item.label}</span>}
       </NavLink>
     </li>
   );

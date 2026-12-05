@@ -297,6 +297,27 @@ export const searchChallengesService = {
   },
 
   /**
+   * Delete Challenge (creator only)
+   */
+  async deleteChallenge(userId: string, challengeId: string) {
+    const idx = inMemoryChallenges.findIndex((c) => c.id === challengeId);
+    if (idx !== -1) {
+      const ch = inMemoryChallenges[idx];
+      if (ch && ch.creator_id && ch.creator_id !== userId) {
+        throw new Error('Unauthorized: Only the challenge creator can delete this challenge.');
+      }
+      inMemoryChallenges.splice(idx, 1);
+    }
+
+    try {
+      await supabaseAdmin.from('challenge_participants').delete().eq('challenge_id', challengeId);
+      await supabaseAdmin.from('challenges').delete().eq('id', challengeId).eq('creator_id', userId);
+    } catch (_err) {}
+
+    return { deleted: true };
+  },
+
+  /**
    * Get enrolled participants for a challenge — only real participants, no fake defaults
    */
   async getChallengeParticipants(challengeId: string) {

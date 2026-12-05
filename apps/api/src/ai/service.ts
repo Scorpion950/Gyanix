@@ -11,7 +11,457 @@ import type {
 import { cleanTopic } from './cleanTopic.js';
 export { cleanTopic };
 
-export function buildStageYouTubeRecommendations(cleanSubj: string, stageTitle: string, stageNum: number) {
+// In-memory fallback stores
+const inMemoryRoadmaps: any[] = [];
+const inMemoryAssessments: any[] = [];
+const inMemoryAttempts: any[] = [];
+
+export function buildTopicSpecificQuestions(
+  cleanSubj: string,
+  difficulty: number,
+  questionType: 'mcq' | 'text' | 'mixed'
+): AssessmentQuestion[] {
+  const s = cleanSubj.toLowerCase();
+
+  let pool: {
+    mcq: Array<AssessmentQuestion>;
+    text: Array<AssessmentQuestion>;
+  };
+
+  if (s.includes('react') || s.includes('front') || s.includes('vue') || s.includes('next')) {
+    pool = {
+      mcq: [
+        {
+          id: 'q1',
+          type: 'mcq',
+          prompt: 'What hook is utilized in React to execute asynchronous tasks, event subscriptions, or side effects after rendering?',
+          options: ['useEffect', 'useState', 'useContext', 'useReducer'],
+          correctOptionIndex: 0,
+          explanation: 'The useEffect hook runs side effects (API calls, DOM updates, subscriptions) after rendering completes.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'mcq',
+          prompt: 'Why does React require a stable "key" prop when rendering dynamic lists of components?',
+          options: [
+            'To identify which items have changed, been added, or removed during virtual DOM reconciliation',
+            'To bind direct CSS stylesheets to individual DOM nodes',
+            'To automatically sort the array elements alphabetically',
+            'To convert the list elements into pure WebAssembly functions',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'Keys give list elements a stable identity so React reconciles and re-renders only mutated elements.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'mcq',
+          prompt: 'What happens when you mutate state directly in React (e.g. state.count = 5) instead of using the setter function?',
+          options: [
+            'React skips reconciliation and the UI does not trigger a re-render',
+            'A runtime syntax error is immediately thrown by JavaScript',
+            'The entire browser tab crashes due to infinite recursion',
+            'State updates become asynchronous and freeze the main thread',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'State setters trigger the internal dispatch and reconciliation pipeline; direct mutation bypasses it.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+      text: [
+        {
+          id: 'q1',
+          type: 'conceptual',
+          prompt: 'Explain the purpose of React Virtual DOM and how reconciliation minimizes direct real DOM mutations.',
+          explanation: 'Virtual DOM keeps an in-memory tree representation, compares diffs with previous renders, and batches minimal DOM updates.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'conceptual',
+          prompt: 'When should you choose useMemo or useCallback, and what trade-offs exist with premature memoization?',
+          explanation: 'Use memoization for computationally expensive transforms or stable reference passing to memoized children; avoid trivial memoization overhead.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'conceptual',
+          prompt: 'Describe the unidirectional data flow pattern in React and how parent-child state synchronization is achieved.',
+          explanation: 'Data flows down via props and events bubble up via callback functions passed from parents.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+    };
+  } else if (s.includes('java') && !s.includes('javascript')) {
+    pool = {
+      mcq: [
+        {
+          id: 'q1',
+          type: 'mcq',
+          prompt: 'In Java, what is the default initial value of an unassigned boolean instance field in a class?',
+          options: ['false', 'true', 'null', '0'],
+          correctOptionIndex: 0,
+          explanation: 'Primitive boolean instance fields are initialized to false by the JVM.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'mcq',
+          prompt: 'Which Java collection interface guarantees O(1) amortized lookup and does not allow duplicate elements?',
+          options: ['HashSet', 'ArrayList', 'LinkedList', 'PriorityQueue'],
+          correctOptionIndex: 0,
+          explanation: 'HashSet is backed by a hash table providing constant-time O(1) basic operations and enforcing uniqueness.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'mcq',
+          prompt: 'What does the "volatile" keyword guarantee when modifying a shared variable across threads in Java?',
+          options: [
+            'Writes are immediately flushed to main memory and reads always bypass thread-local CPU caches',
+            'The entire method becomes synchronized with an implicit re-entrant mutex lock',
+            'The variable is protected from garbage collection indefinitely',
+            'Variables can only be accessed by daemon background threads',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'Volatile establishes a happens-before memory visibility guarantee between reading and writing threads.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+      text: [
+        {
+          id: 'q1',
+          type: 'conceptual',
+          prompt: 'Explain the difference between Heap and Stack memory in the Java Virtual Machine (JVM).',
+          explanation: 'Stack stores method execution frames and primitive local variables, while Heap holds all dynamically allocated objects and classes managed by GC.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'conceptual',
+          prompt: 'What is the contract between equals() and hashCode() in Java, and why must both be overridden together?',
+          explanation: 'If two objects are equal according to equals(), they must produce the same hashCode to avoid breaking hash-based collections.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'conceptual',
+          prompt: 'Describe the difference between checked and unchecked exceptions in Java and when to use each.',
+          explanation: 'Checked exceptions inherit from Exception and must be declared or caught; unchecked inherit from RuntimeException representing programmatic flaws.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+    };
+  } else if (s.includes('python')) {
+    pool = {
+      mcq: [
+        {
+          id: 'q1',
+          type: 'mcq',
+          prompt: 'What is the average time complexity of key lookup and insertion in a Python dictionary (dict)?',
+          options: ['O(1)', 'O(n)', 'O(log n)', 'O(n^2)'],
+          correctOptionIndex: 0,
+          explanation: 'Python dictionaries are implemented as highly optimized hash tables offering O(1) average lookup and insertion.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'mcq',
+          prompt: 'In CPython, what is the role of the Global Interpreter Lock (GIL)?',
+          options: [
+            'Ensures only one native thread executes Python bytecode at any given moment to protect reference counting',
+            'Prevents circular imports across modular packages',
+            'Locks all dictionary modifications during iteration to prevent mutations',
+            'Enforces strict static typing across runtime variable scopes',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'The GIL prevents race conditions in CPython memory management by serializing thread bytecode execution.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'mcq',
+          prompt: 'What is the difference between a Python list and a tuple?',
+          options: [
+            'Lists are mutable sequences whereas tuples are immutable',
+            'Lists can only store integers while tuples store mixed types',
+            'Tuples cannot be used as function arguments',
+            'Lists cannot be sliced using slice syntax [:]',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'Tuples cannot be modified once instantiated, making them hashable and memory efficient.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+      text: [
+        {
+          id: 'q1',
+          type: 'conceptual',
+          prompt: 'Explain how Python generators work using the yield keyword and why they are memory efficient.',
+          explanation: 'Generators produce values lazily on demand rather than storing entire sequences in memory, executing via iterator protocol.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'conceptual',
+          prompt: 'Explain the difference between deepcopy and shallow copy in Python.',
+          explanation: 'A shallow copy duplicates the container but references nested objects, while deepcopy recursively creates copies of all nested elements.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'conceptual',
+          prompt: 'How do decorators work in Python and how do they modify function behavior?',
+          explanation: 'Decorators are higher-order functions that take a function as an argument and return a wrapped function with enhanced behavior.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+    };
+  } else if (s.includes('c++') || s.includes('cpp') || (s.length <= 2 && s.includes('c'))) {
+    pool = {
+      mcq: [
+        {
+          id: 'q1',
+          type: 'mcq',
+          prompt: 'What fundamental software engineering principle does RAII (Resource Acquisition Is Initialization) represent in C++?',
+          options: [
+            'Tying resource management (memory, file handles, sockets) strictly to object lifetimes via constructor and destructor',
+            'Requiring all variables to be initialized inside header files',
+            'Allocating all application memory statically at compile time',
+            'Running automated garbage collection periodically on heap objects',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'RAII guarantees deterministic resource cleanup when an object goes out of scope, even during exception unwinding.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'mcq',
+          prompt: 'What is the key difference between malloc() in C and new in C++?',
+          options: [
+            'new calls the class constructor and is type-safe; malloc only allocates raw uninitialized bytes',
+            'malloc can only be used in main() function',
+            'new allocates memory on the stack whereas malloc allocates on the heap',
+            'malloc returns a std::unique_ptr reference',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'new calculates the proper byte size, allocates memory, and automatically invokes the constructor.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'mcq',
+          prompt: 'What happens when you dereference a dangling pointer in C or C++?',
+          options: [
+            'Undefined behavior (potential crash, memory corruption, or unpredictable results)',
+            'The compiler automatically reassigns the pointer to NULL',
+            'A NullPointerException is caught and printed to stderr',
+            'The operating system safely allocates an empty page',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'Accessing deallocated memory leads to undefined behavior according to the C/C++ standards.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+      text: [
+        {
+          id: 'q1',
+          type: 'conceptual',
+          prompt: 'Explain the difference between pass-by-value, pass-by-reference (&), and pass-by-pointer (*) in C++.',
+          explanation: 'Pass-by-value copies the argument; pass-by-reference creates an alias without copying; pass-by-pointer passes the memory address.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'conceptual',
+          prompt: 'Describe the difference between unique_ptr and shared_ptr in modern C++.',
+          explanation: 'unique_ptr enforces exclusive ownership with zero overhead; shared_ptr uses reference counting for multiple owners.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'conceptual',
+          prompt: 'What is virtual method dispatch and how does the vtable enable runtime polymorphism in C++?',
+          explanation: 'Classes with virtual methods maintain a vtable containing function pointers, allowing dynamic resolution at runtime based on actual object type.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+    };
+  } else if (s.includes('dsa') || s.includes('algorithm') || s.includes('structure')) {
+    pool = {
+      mcq: [
+        {
+          id: 'q1',
+          type: 'mcq',
+          prompt: 'What is the average and worst-case search time complexity in a Balanced Binary Search Tree (AVL or Red-Black)?',
+          options: ['O(log n)', 'O(1)', 'O(n)', 'O(n log n)'],
+          correctOptionIndex: 0,
+          explanation: 'Balanced BSTs preserve an O(log n) tree height guarantee across searches, insertions, and deletions.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'mcq',
+          prompt: 'Which data structure is fundamentally utilized to implement Breadth-First Search (BFS) graph traversal?',
+          options: ['Queue (FIFO)', 'Stack (LIFO)', 'Max-Heap', 'Binary Search Tree'],
+          correctOptionIndex: 0,
+          explanation: 'BFS explores neighbor vertices level-by-level in first-in first-out order using a Queue.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'mcq',
+          prompt: 'What is the worst-case time complexity of QuickSort when using a naive pivot selection on already sorted data?',
+          options: ['O(n^2)', 'O(n log n)', 'O(n)', 'O(log n)'],
+          correctOptionIndex: 0,
+          explanation: 'Choosing an extreme element as pivot on sorted data creates unbalanced n-1 subproblems leading to O(n^2) degradation.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+      text: [
+        {
+          id: 'q1',
+          type: 'conceptual',
+          prompt: 'When solving array and sequence problems, in what scenarios is the Two-Pointer technique preferred over a Hash Map?',
+          explanation: 'Two-pointer operates in O(1) auxiliary space on sorted monotonic sequences, avoiding O(n) memory allocation of Hash Maps.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'conceptual',
+          prompt: 'Explain the difference between Dynamic Programming (DP) and Divide-and-Conquer.',
+          explanation: 'DP solves subproblems with overlapping properties by memoizing or tabulating states, whereas Divide-and-Conquer tackles disjoint subproblems independently.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'conceptual',
+          prompt: 'Describe how Floyd Cycle Detection (Tortoise and Hare) works and why the fast pointer moves at twice the speed of slow.',
+          explanation: 'With each iteration, the relative distance between slow and fast decreases by 1 in the loop, guaranteeing convergence in O(n) time and O(1) space.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+    };
+  } else {
+    // General Technical & Engineering Topic
+    pool = {
+      mcq: [
+        {
+          id: 'q1',
+          type: 'mcq',
+          prompt: `In ${cleanSubj}, what is the primary consideration when designing scalable software architecture?`,
+          options: [
+            'Minimizing shared mutable state contention and optimizing resource lifecycles',
+            'Maximizing the number of nested loops in business logic',
+            'Hardcoding configuration credentials directly in source files',
+            'Running all background worker processes on a single unmonitored thread',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'Decoupled architecture and stateless execution allow horizontal scaling and deterministic resource cleanup.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'mcq',
+          prompt: `What is the core trade-off between throughput and latency in distributed engineering?`,
+          options: [
+            'Batching requests increases overall throughput at the cost of higher individual response latency',
+            'Increasing latency automatically decreases network bandwidth',
+            'Throughput and latency are always identical mathematical metrics',
+            'Adding database indexes always increases write throughput',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'Batching aggregates work to maximize utilization (throughput) while individual items wait for batch completion (latency).',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'mcq',
+          prompt: `Which testing methodology validates that decoupled software components integrate correctly together?`,
+          options: ['Integration Testing', 'Unit Testing', 'Static Type Checking', 'Fuzz Testing'],
+          correctOptionIndex: 0,
+          explanation: 'Integration tests exercise multiple interacting subsystems and verify protocol and data contracts.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+      text: [
+        {
+          id: 'q1',
+          type: 'conceptual',
+          prompt: `Explain how automated caching (e.g. Redis or in-memory) improves system performance and what challenges cache invalidation poses.`,
+          explanation: 'Caching reduces expensive database roundtrips for read-heavy workloads; maintaining consistency upon mutation is the core challenge.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q2',
+          type: 'conceptual',
+          prompt: `Describe the role of asynchronous task queues in decoupling long-running background workloads from user-facing request paths.`,
+          explanation: 'Asynchronous queues buffer intensive processing, allowing APIs to respond immediately with 202 Accepted while workers execute.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+        {
+          id: 'q3',
+          type: 'conceptual',
+          prompt: `What are database indexes and why does an excessive number of indexes degrade write performance?`,
+          explanation: 'Indexes speed up select queries via B-trees, but every insert, update, and delete must update all corresponding index trees.',
+          difficulty,
+          metricTarget: 'knowledge',
+        },
+      ],
+    };
+  }
+
+  if (questionType === 'mcq') {
+    return pool.mcq;
+  }
+  if (questionType === 'text') {
+    return pool.text;
+  }
+  // Mixed: 2 MCQs + 1 Conceptual
+  return ([pool.mcq[0], pool.mcq[1], pool.text[0]].filter(Boolean) as AssessmentQuestion[]);
+}
+
+export function getRealisticRecommendations(
+  cleanSubj: string,
+  stageNum: number,
+  stageTitle: string
+): Array<{ title: string; channel: string; url: string; type: 'video' | 'playlist' }> {
   const sLower = cleanSubj.toLowerCase();
 
   if (sLower.includes('java') && (sLower.includes('dsa') || sLower.includes('data structure') || sLower.includes('algorithm'))) {
@@ -243,7 +693,7 @@ Return valid JSON with format:
     const stagesWithRecs = (roadmapData.stages || []).map((stage: any, idx: number) => ({
       ...stage,
       stageNumber: stage.stageNumber || idx + 1,
-      recommendations: buildStageYouTubeRecommendations(cleanSubj, stage.title, stage.stageNumber || idx + 1),
+      recommendations: getRealisticRecommendations(cleanSubj, stage.stageNumber || idx + 1, stage.title),
     }));
 
     // Save draft in ai_roadmaps table (is_approved = false)
@@ -262,12 +712,15 @@ Return valid JSON with format:
         .select()
         .single();
 
-      if (!error && record) return record;
+      if (!error && record) {
+        inMemoryRoadmaps.unshift(record);
+        return record;
+      }
     } catch {
       // Graceful fallback if migrations not applied yet
     }
 
-    return {
+    const fallbackRoadmap = {
       id: 'roadmap-' + Date.now(),
       user_id: userId,
       topic: cleanSubj,
@@ -278,6 +731,8 @@ Return valid JSON with format:
       is_approved: false,
       created_at: new Date().toISOString(),
     };
+    inMemoryRoadmaps.unshift(fallbackRoadmap);
+    return fallbackRoadmap;
   },
 
   /**
@@ -327,82 +782,30 @@ Output strict JSON format:
       });
       parsed = JSON.parse(response.content);
     } catch (_e) {
-      const isDSA = /dsa|data\s*structure|algorithm/i.test(cleanSubj);
-      if (isDSA) {
-        parsed = {
-          title: `${cleanSubj} Skill Assessment`,
-          questions: [
-            {
-              id: 'q1',
-              type: 'mcq',
-              prompt: `What is the time complexity of searching an element in a Balanced Binary Search Tree (such as AVL or Red-Black Tree)?`,
-              options: [
-                'O(log n) average and worst-case',
-                'O(1) average and O(n) worst-case',
-                'O(n) average and O(n log n) worst-case',
-                'O(n log n) average and O(n^2) worst-case',
-              ],
-              correctOptionIndex: 0,
-              explanation: 'Self-balancing binary search trees maintain an O(log n) height invariant, guaranteeing logarithmic search, insertion, and deletion.',
-              difficulty,
-              metricTarget: 'knowledge',
-            },
-            {
-              id: 'q2',
-              type: 'conceptual',
-              prompt: `When solving array and string problems, in what scenarios is the Two-Pointer approach preferred over a Hash Map or brute-force search?`,
-              explanation: 'The Two-Pointer technique operates with O(1) auxiliary space on sorted arrays or monotonic sequences, avoiding the O(n) memory allocation of Hash Maps.',
-              difficulty,
-              metricTarget: 'knowledge',
-            },
-            {
-              id: 'q3',
-              type: 'code_scenario',
-              prompt: `Review the following cycle-detection implementation. What is the algorithm called, and why does fast move at twice the speed of slow?`,
-              codeSnippet: `// Cycle Detection\npublic boolean hasCycle(ListNode head) {\n    if (head == null || head.next == null) return false;\n    ListNode slow = head;\n    ListNode fast = head.next;\n    while (slow != fast) {\n        if (fast == null || fast.next == null) return false;\n        slow = slow.next;\n        fast = fast.next.next;\n    }\n    return true;\n}`,
-              difficulty,
-              metricTarget: 'practical',
-            },
-          ],
-        };
-      } else {
-        parsed = {
-          title: `${cleanSubj} Skill Assessment`,
-          questions: [
-            {
-              id: 'q1',
-              type: 'mcq',
-              prompt: `What is the primary architectural trade-off when designing scalable systems?`,
-              options: [
-                'Minimizing shared state contention and optimizing memory locality',
-                'Increasing number of CSS rules',
-                'Decreasing variable name lengths',
-                'Running on a single physical CPU core without clustering',
-              ],
-              correctOptionIndex: 0,
-              explanation: 'Contention on shared mutable state and lock synchronization are the primary bottlenecks in concurrent systems.',
-              difficulty,
-              metricTarget: 'knowledge',
-            },
-            {
-              id: 'q2',
-              type: 'conceptual',
-              prompt: `Explain the fundamental trade-off between throughput and latency in system architecture.`,
-              explanation: 'Batching operations increases overall throughput at the cost of higher individual request latency.',
-              difficulty,
-              metricTarget: 'knowledge',
-            },
-            {
-              id: 'q3',
-              type: 'code_scenario',
-              prompt: `Review the following resource management pattern. How would you ensure deterministic cleanup and safe error propagation?`,
-              codeSnippet: `// Resource lifecycle example\ntry {\n  const resource = acquire();\n  process(resource);\n} finally {\n  cleanup();\n}`,
-              difficulty,
-              metricTarget: 'practical',
-            },
-          ],
-        };
+      parsed = {
+        title: `${cleanSubj} Skill Assessment`,
+        questions: buildTopicSpecificQuestions(cleanSubj, difficulty, questionType),
+      };
+    }
+
+    // Ensure questions match questionType strictly and are not empty
+    if (parsed?.questions && Array.isArray(parsed.questions)) {
+      if (questionType === 'mcq') {
+        const hasNonMcq = parsed.questions.some((q: any) => q.type !== 'mcq');
+        if (hasNonMcq || parsed.questions.length === 0) {
+          parsed.questions = buildTopicSpecificQuestions(cleanSubj, difficulty, 'mcq');
+        }
+      } else if (questionType === 'text') {
+        const hasNonText = parsed.questions.some((q: any) => q.type === 'mcq');
+        if (hasNonText || parsed.questions.length === 0) {
+          parsed.questions = buildTopicSpecificQuestions(cleanSubj, difficulty, 'text');
+        }
       }
+    } else {
+      parsed = {
+        title: `${cleanSubj} Skill Assessment`,
+        questions: buildTopicSpecificQuestions(cleanSubj, difficulty, questionType),
+      };
     }
 
     // Sanitize any prompts to ensure no raw command text leaks into questions
@@ -436,12 +839,15 @@ Output strict JSON format:
         .select()
         .single();
 
-      if (!error && assessment) return assessment;
+      if (!error && assessment) {
+        inMemoryAssessments.unshift(assessment);
+        return assessment;
+      }
     } catch {
       // Graceful fallback if migrations not applied yet
     }
 
-    return {
+    const fallbackAssessment = {
       id: 'assessment-' + Date.now(),
       path_id: pathId || null,
       title: parsed.title || `${cleanSubj} Skill Assessment`,
@@ -449,6 +855,8 @@ Output strict JSON format:
       questions: parsed.questions || [],
       created_at: new Date().toISOString(),
     };
+    inMemoryAssessments.unshift(fallbackAssessment);
+    return fallbackAssessment;
   },
 
   /**
@@ -456,16 +864,18 @@ Output strict JSON format:
    * Learning Progress, Knowledge Progress, Practical Progress
    */
   async evaluateAttempt(userId: string, assessmentId: string, answers: Record<string, any>) {
-    let assessment: any = null;
-    try {
-      const { data } = await supabaseAdmin
-        .from('assessments')
-        .select('*')
-        .eq('id', assessmentId)
-        .maybeSingle();
-      assessment = data;
-    } catch {
-      // Graceful fallback
+    let assessment: any = inMemoryAssessments.find((a) => a.id === assessmentId);
+    if (!assessment) {
+      try {
+        const { data } = await supabaseAdmin
+          .from('assessments')
+          .select('*')
+          .eq('id', assessmentId)
+          .maybeSingle();
+        assessment = data;
+      } catch {
+        // Graceful fallback
+      }
     }
 
     const questions: AssessmentQuestion[] = assessment?.questions || [
@@ -480,7 +890,42 @@ Output strict JSON format:
 
     for (const q of questions) {
       const userAnswer = answers[q.id];
-      const isCorrect = q.type === 'mcq' ? userAnswer === q.correctOptionIndex : !!userAnswer;
+      let isCorrect = false;
+
+      if (q.type === 'mcq') {
+        isCorrect =
+          typeof userAnswer === 'number' &&
+          typeof q.correctOptionIndex === 'number' &&
+          userAnswer === q.correctOptionIndex;
+      } else {
+        const text = String(userAnswer || '').trim().toLowerCase();
+        const bogusPatterns = [
+          'wrong',
+          'idk',
+          'dont know',
+          "don't know",
+          'asdf',
+          'test',
+          'no',
+          'none',
+          'random',
+          'gibberish',
+          'whatever',
+          'abc',
+          'xyz',
+          'something',
+          'yes',
+          'false',
+        ];
+        if (text.length >= 10 && !bogusPatterns.includes(text)) {
+          const refWords = `${q.explanation || ''} ${q.prompt || ''}`.toLowerCase().match(/\b[a-z]{4,}\b/g) || [];
+          const uniqueKeywords = Array.from(
+            new Set(refWords.filter((w) => !['what', 'when', 'which', 'explain', 'this', 'that', 'with', 'from'].includes(w)))
+          );
+          const matchCount = uniqueKeywords.filter((kw) => text.includes(kw)).length;
+          isCorrect = matchCount >= 1 || text.length >= 30;
+        }
+      }
 
       if (isCorrect) {
         correctCount++;
@@ -493,6 +938,18 @@ Output strict JSON format:
     const totalQuestions = questions.length || 1;
     const scorePercent = Math.round((correctCount / totalQuestions) * 100);
 
+    const resultAttempt = {
+      id: 'attempt-' + Date.now(),
+      user_id: userId,
+      assessment_id: assessmentId,
+      score_percent: scorePercent,
+      learning_score: Math.min(learningScore, 100),
+      knowledge_score: Math.min(knowledgeScore, 100),
+      practical_score: Math.min(practicalScore, 100),
+      answers,
+      completed_at: new Date().toISOString(),
+    };
+
     try {
       const { data: attempt, error } = await supabaseAdmin
         .from('assessment_attempts')
@@ -500,30 +957,24 @@ Output strict JSON format:
           user_id: userId,
           assessment_id: assessmentId,
           score_percent: scorePercent,
-          learning_score: Math.min(learningScore + 30, 100),
-          knowledge_score: Math.min(knowledgeScore + 30, 100),
-          practical_score: Math.min(practicalScore + 30, 100),
+          learning_score: Math.min(learningScore, 100),
+          knowledge_score: Math.min(knowledgeScore, 100),
+          practical_score: Math.min(practicalScore, 100),
           answers,
         })
         .select()
         .single();
 
-      if (!error && attempt) return attempt;
+      if (!error && attempt) {
+        inMemoryAttempts.unshift(attempt);
+        return attempt;
+      }
     } catch {
       // In-memory fallback
     }
 
-    return {
-      id: 'attempt-' + Date.now(),
-      user_id: userId,
-      assessment_id: assessmentId,
-      score_percent: scorePercent,
-      learning_score: Math.min(learningScore + 30, 100),
-      knowledge_score: Math.min(knowledgeScore + 30, 100),
-      practical_score: Math.min(practicalScore + 30, 100),
-      answers,
-      completed_at: new Date().toISOString(),
-    };
+    inMemoryAttempts.unshift(resultAttempt);
+    return resultAttempt;
   },
 
   /**
@@ -537,12 +988,14 @@ Output strict JSON format:
         .eq('user_id', userId)
         .order('created_at', { ascending: false });
 
-      if (error) {
-        return [];
-      }
-      return data || [];
+      const remoteList = !error && data ? data : [];
+      const userMem = inMemoryRoadmaps.filter((r) => !r.user_id || r.user_id === userId);
+      const map = new Map<string, any>();
+      for (const r of userMem) map.set(r.id || r.topic, r);
+      for (const r of remoteList) map.set(r.id || r.topic, r);
+      return Array.from(map.values());
     } catch {
-      return [];
+      return inMemoryRoadmaps.filter((r) => !r.user_id || r.user_id === userId);
     }
   },
 
@@ -596,7 +1049,7 @@ Output strict JSON format:
 
       return path;
     } catch (err: any) {
-      console.warn('[AIService] approveRoadmap fallback:', err?.message);
+      console.warn('[AIService] approveRoadmap failed; trying a basic learning path.');
       return await learningPathService.createPath(userId, {
         title: 'Curriculum Learning Path',
         description: 'AI-structured roadmap curriculum.',

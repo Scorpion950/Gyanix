@@ -6,6 +6,7 @@ export const CreateRoomSchema = z.object({
   currentVideoUrl: z.string().url().optional().or(z.literal('')),
   isPrivate: z.boolean().default(false),
   accessCode: z.string().max(20).optional(),
+  pin: z.string().max(20).optional(),
   maxParticipants: z.number().int().min(2).max(6).default(6),
 });
 

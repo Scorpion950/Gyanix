@@ -159,13 +159,13 @@ learningPathsRouter.post('/import-playlist', requireAuth, async (req: Request, r
     const fullPath = await learningPathService.getPathDetails(path.id, user.id);
     res.json({ success: true, data: fullPath });
   } catch (err: any) {
-    const { user } = req as AuthenticatedRequest;
-    const fallbackPath = await learningPathService.createPath(user?.id || 'guest', {
-      title: req.body?.pathTitle || 'Imported YouTube Course',
-      description: `Imported course with structured lectures`,
-      visibility: 'private',
+    const message = err instanceof Error ? err.message : '';
+    const isInputError = message.startsWith('Enter a valid') || message.startsWith('Could not read this');
+    res.status(isInputError ? 422 : 503).json({
+      success: false,
+      error: { code: 'PLAYLIST_IMPORT_FAILED', message: message.startsWith('YouTube playlist import is not configured') || isInputError
+        ? message : 'Unable to import this playlist right now. Please try again later.' },
     });
-    res.json({ success: true, data: fallbackPath });
   }
 });
 
@@ -224,6 +224,80 @@ learningPathsRouter.post('/:id/lectures', requireAuth, async (req: Request, res:
 
     const item = await learningPathService.addLecture(id, user.id, validated);
     res.json({ success: true, data: item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PATCH /api/learning-paths/:id
+ * Update learning path title, description, or visibility (private/public)
+ */
+learningPathsRouter.patch('/:id', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const { id } = req.params as { id: string };
+    const { title, description, visibility } = req.body;
+    const updated = await learningPathService.updatePath(id, user.id, { title, description, visibility });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PATCH /api/learning-paths/folders/:id
+ * Rename a folder
+ */
+learningPathsRouter.patch('/folders/:id', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { id } = req.params as { id: string };
+    const { title } = req.body as { title: string };
+    const updated = await learningPathService.updateFolder(id, title);
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * DELETE /api/learning-paths/folders/:id
+ * Delete a folder
+ */
+learningPathsRouter.delete('/folders/:id', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { id } = req.params as { id: string };
+    const result = await learningPathService.deleteFolder(id);
+    res.json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PATCH /api/learning-paths/items/:itemId
+ * Update custom title of lecture item
+ */
+learningPathsRouter.patch('/items/:itemId', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { itemId } = req.params as { itemId: string };
+    const { customTitle } = req.body as { customTitle: string };
+    const updated = await learningPathService.updateLectureItem(itemId, customTitle);
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * DELETE /api/learning-paths/items/:itemId
+ * Delete a lecture item
+ */
+learningPathsRouter.delete('/items/:itemId', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { itemId } = req.params as { itemId: string };
+    const result = await learningPathService.deleteLectureItem(itemId);
+    res.json({ success: true, data: result });
   } catch (err) {
     next(err);
   }

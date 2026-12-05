@@ -5,6 +5,7 @@ import { TopBar } from './TopBar.tsx';
 import { UniversalSearchModal } from '@/components/search/UniversalSearchModal.tsx';
 import { useUIStore } from '@/stores/uiStore.ts';
 import { cn } from '@/lib/utils.ts';
+import './workspace.css';
 
 /**
  * AppShell — the main application layout wrapper.
@@ -30,7 +31,7 @@ export function AppShell() {
   return (
     <div
       className={cn(
-        'flex h-screen overflow-hidden bg-background',
+        'gyanix-workspace flex h-dvh min-h-0 min-w-0 overflow-hidden bg-background',
         focusMode && 'focus-mode',
       )}
     >
@@ -40,7 +41,7 @@ export function AppShell() {
       {/* Main area: top bar + scrollable content */}
       <div
         className={cn(
-          'flex flex-1 flex-col overflow-hidden transition-all duration-panel',
+          'flex min-w-0 flex-1 flex-col overflow-hidden transition-all duration-panel',
           'lg:ml-0',
         )}
       >
@@ -49,9 +50,9 @@ export function AppShell() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="flex-1 overflow-y-auto focus:outline-none"
+          className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain focus:outline-none"
         >
-          <div className="mx-auto max-w-page px-4 py-6 md:px-6 lg:px-8">
+          <div className="workspace-content mx-auto min-w-0 max-w-page px-4 py-6 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-8 md:px-8 lg:px-10">
             <Outlet />
           </div>
         </main>

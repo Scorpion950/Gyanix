@@ -34,6 +34,7 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -48,6 +49,7 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
     setTimeout(() => inputRef.current?.focus(), 50);
     setQuery('');
     setResults([]);
+    setSearchError('');
     setSelectedIndex(0);
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -72,34 +74,30 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
   useEffect(() => {
     if (!query.trim()) {
       setResults([]);
+      setSearchError('');
       return;
     }
 
     const timer = setTimeout(async () => {
       setLoading(true);
+      setSearchError('');
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, {
           headers: session?.access_token
             ? { Authorization: `Bearer ${session.access_token}` }
             : {},
         });
+        if (!res.ok) throw new Error('Search endpoint unavailable');
         const data = await res.json();
-        if (data.success && data.data) {
+        if (data.success && Array.isArray(data.data)) {
           setResults(data.data);
           setSelectedIndex(0);
+        } else {
+          throw new Error('Search endpoint returned an invalid response');
         }
       } catch {
-        // In-memory local search fallback across core sections
-        const q = query.toLowerCase();
-        const fallbackResults: SearchResult[] = [
-          { type: 'path' as const, id: 'p1', title: 'Full-Stack Engineering & Microservices', subtitle: 'Course & Video Lectures', url: '/learning' },
-          { type: 'problem' as const, id: 'pr1', title: 'Two Sum & Hash Table Lookups', subtitle: 'Practice Problem • Easy', url: '/practice' },
-          { type: 'roadmap' as const, id: 'r1', title: `${query} Mastery Curriculum`, subtitle: 'AI Roadmap Generator', url: '/roadmaps' },
-          { type: 'note' as const, id: 'n1', title: `Notes matching "${query}"`, subtitle: 'Personal Notes & Snippets', url: '/notes' },
-          { type: 'community' as const, id: 'c1', title: 'Systems & Backend Architecture', subtitle: 'Learning Community', url: '/communities' },
-        ].filter(r => r.title.toLowerCase().includes(q) || r.subtitle.toLowerCase().includes(q));
-
-        setResults(fallbackResults);
+        setResults([]);
+        setSearchError('Search is temporarily unavailable. You can still jump to a section using the buttons above.');
       } finally {
         setLoading(false);
       }
@@ -204,7 +202,7 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
 
   return createPortal(
     <div
-      className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-w-full min-h-screen z-[999] flex items-start justify-center pt-16 px-4 bg-black/25 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-[999] flex min-h-dvh items-start justify-center overflow-y-auto bg-black/35 px-3 pt-4 backdrop-blur-md sm:px-4 sm:pt-16"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -221,7 +219,7 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
         initial={{ opacity: 0, scale: 0.96, y: -10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: -10 }}
-        className="relative w-full max-w-3xl rounded-2xl border border-border bg-surface-raised shadow-2xl overflow-hidden flex flex-col z-10"
+        className="relative z-10 flex max-h-[calc(100dvh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-surface-raised shadow-2xl sm:max-h-[calc(100dvh-5rem)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Search Input Bar (Rounded Pill Container) */}
@@ -229,6 +227,7 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
           <div className="flex items-center gap-3 px-4 py-2.5 rounded-full border border-border/80 bg-surface focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 transition-all">
             <Search className="w-4 h-4 text-text-muted shrink-0" />
             <input
+              aria-label="Search Gyanix"
               ref={inputRef}
               type="text"
               placeholder="Search learning paths, problems, notes, roadmaps, communities, projects, users..."
@@ -271,8 +270,9 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
         </div>
 
         {/* Results List */}
-        <div className="max-h-96 overflow-y-auto p-2">
-          {query.trim() && results.length === 0 && !loading && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+          {searchError && <div className="p-5 text-center text-xs text-danger" role="alert">{searchError}</div>}
+          {query.trim() && results.length === 0 && !loading && !searchError && (
             <div className="p-8 text-center text-xs text-text-muted">
               No matching learning resources found for "{query}". Try a different keyword or click one of the pills above.
             </div>

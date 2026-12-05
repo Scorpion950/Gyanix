@@ -60,7 +60,7 @@ Built entirely on modern, cloud-native technologies with zero proprietary lock-i
 
 | Domain | Technologies |
 |---|---|
-| **Frontend** | React 24, TypeScript, Vite, Tailwind CSS, Radix UI primitives, Lucide Icons, Framer Motion, TanStack Query |
+| **Frontend** | React 18, TypeScript, Vite, Tailwind CSS, Radix UI primitives, Lucide Icons, Framer Motion, TanStack Query |
 | **Backend** | Node.js (v24 LTS), Express, Helmet, CORS, Zod validation |
 | **Database & Auth** | Supabase (PostgreSQL 15), Row Level Security (RLS), Supabase Auth JWT |
 | **AI Integration** | Google Gemini Flash API (`@google/generative-ai`), privacy sanitization layer |
@@ -113,9 +113,8 @@ gyanix/
 ### 1. Clone & Install Dependencies
 
 ```bash
-git clone https://github.com/Scorpion950/Gyanix.git
-cd Gyanix
-pnpm install
+# From the extracted Gyanix project folder:
+pnpm install --frozen-lockfile
 ```
 
 ### 2. Configure Environment Variables
@@ -124,15 +123,22 @@ Create environment configuration files for both the frontend and backend service
 
 ```bash
 # Frontend configuration
-cp .env.example apps/web/.env
+cp apps/web/.env.example apps/web/.env
 
 # Backend configuration
-cp .env.example apps/api/.env
+cp apps/api/.env.example apps/api/.env
 ```
 
 Set the corresponding keys in each `.env` file:
 - `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `apps/web/.env`
-- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `GEMINI_API_KEY` in `apps/api/.env`
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_JWT_SECRET` in `apps/api/.env`
+- Optional AI/YouTube API keys must stay **server-side** in `apps/api/.env`.
+
+The downloadable source ZIP intentionally omits real `.env` files, dependency folders, and Git history. For an existing installation, keep your current local `.env` files privately; do not put them in shared archives. If credentials have appeared in screenshots or shared files, rotate them before deploying.
+
+**Important:** A password typed into a signup form is visible in that browser's own Developer Tools → Network request payload. This is intrinsic to sending an email/password signup request over HTTPS; removing terminal logs does not make the browser's own submitted form data disappear. Do not share Network screenshots containing passwords.
+
+In production, set `VITE_API_URL` to your deployed HTTPS backend endpoint, and configure `ALLOWED_ORIGINS` to the deployed frontend origin. Authentication, email confirmation, YouTube, and AI operations depend on configured external services.
 
 ### 3. Initialize the Database
 

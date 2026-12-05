@@ -33,60 +33,35 @@ export async function requireAuth(
 
   const token = authHeader.slice(7);
 
-  // Fast path: In development / test mode with mock, null, or undefined token strings, immediately authorize
-  if (
-    process.env.NODE_ENV !== 'production' &&
-    (!token || token === 'undefined' || token === 'null' || token.includes('mock'))
-  ) {
-    (req as AuthenticatedRequest).user = {
-      id: 'dev-user-01',
-      email: 'developer@gyanix.dev',
-    };
-    (req as AuthenticatedRequest).accessToken = token || 'mock-dev-token';
-    next();
-    return;
-  }
-
   try {
-    // Fast local decoding
-    let jwtPayload: any = null;
-    try {
-      const parts = token.split('.');
-      if (parts.length === 3) {
-        jwtPayload = JSON.parse(Buffer.from(parts[1]!, 'base64').toString('utf8'));
-      }
-    } catch (_e) {}
-
-    // Fast path: In test mode or when using mock/offline tokens, immediately authorize without network delay
-    if (process.env.NODE_ENV === 'test' || token.includes('mock') || (jwtPayload?.sub && String(jwtPayload.sub).startsWith('test-'))) {
-      if (jwtPayload?.sub) {
-        (req as AuthenticatedRequest).user = {
-          id: jwtPayload.sub,
-          email: jwtPayload.email || 'developer@gyanix.dev',
-          user_metadata: jwtPayload.user_metadata,
-        };
-        (req as AuthenticatedRequest).accessToken = token;
-        next();
-        return;
+    // Synthetic identities are accepted only by the isolated automated tests.
+    // NEVER trust an unverified JWT payload in development or production.
+    if (process.env.NODE_ENV === 'test' && process.env.VITEST) {
+      try {
+        const payload = JSON.parse(Buffer.from(token.split('.')[1] || '', 'base64url').toString('utf8'));
+        if (typeof payload.sub === 'string' && payload.sub.startsWith('test-')) {
+          (req as AuthenticatedRequest).user = {
+            id: payload.sub,
+            email: typeof payload.email === 'string' ? payload.email : '',
+            user_metadata: payload.user_metadata,
+          };
+          (req as AuthenticatedRequest).accessToken = token;
+          next();
+          return;
+        }
+      } catch {
+        // Malformed tokens are rejected below.
       }
     }
 
-    // Verify with Supabase with a bounded 800ms timeout so offline/slow remote servers never hang requests
-    const fetchUserPromise = (async () => {
-      try {
-        const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
-          global: { headers: { Authorization: `Bearer ${token}` } },
-          auth: { autoRefreshToken: false, persistSession: false },
-        });
-        const res = await supabase.auth.getUser(token);
-        return res.data?.user || null;
-      } catch (_e) {
-        return null;
-      }
-    })();
-
-    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 800));
-    const verifiedUser = await Promise.race([fetchUserPromise, timeoutPromise]);
+    // Ask Supabase to verify the signature and expiry. A network failure must
+    // fail closed, not become an authentication bypass.
+    const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
+      auth: { autoRefreshToken: false, persistSession: false },
+      global: { fetch: (url, options = {}) => fetch(url, { ...options, signal: AbortSignal.timeout(8000) }) },
+    });
+    const { data, error } = await supabase.auth.getUser(token);
+    const verifiedUser = error ? null : data.user;
 
     if (verifiedUser) {
       (req as AuthenticatedRequest).user = {
@@ -99,22 +74,11 @@ export async function requireAuth(
       return;
     }
 
-    if (jwtPayload?.sub) {
-      (req as AuthenticatedRequest).user = {
-        id: jwtPayload.sub,
-        email: jwtPayload.email || 'developer@gyanix.dev',
-        user_metadata: jwtPayload.user_metadata,
-      };
-      (req as AuthenticatedRequest).accessToken = token;
-      next();
-      return;
-    }
-
     res.status(401).json({
       success: false,
       error: { code: 'INVALID_TOKEN', message: 'Invalid or expired session' },
     });
-  } catch (err) {
+  } catch {
     res.status(401).json({
       success: false,
       error: { code: 'AUTH_FAILED', message: 'Authentication verification failed' },

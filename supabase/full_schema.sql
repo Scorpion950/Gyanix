@@ -141,7 +141,7 @@ CREATE TRIGGER profiles_updated_at
 -- ─── Auto-create profile on signup ──────────────────────────────────────────
 
 CREATE OR REPLACE FUNCTION handle_new_user()
-RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER AS $$
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions AS $$
 DECLARE
   base_username  TEXT;
   final_username TEXT;
@@ -151,8 +151,9 @@ BEGIN
   base_username := lower(
     regexp_replace(
       coalesce(
-        NEW.raw_user_meta_data->>'preferred_username',
-        NEW.raw_user_meta_data->>'user_name',
+        nullif(trim(NEW.raw_user_meta_data->>'preferred_username'), ''),
+        nullif(trim(NEW.raw_user_meta_data->>'username'), ''),
+        nullif(trim(NEW.raw_user_meta_data->>'user_name'), ''),
         split_part(NEW.email, '@', 1)
       ),
       '[^a-zA-Z0-9_-]', '_', 'g'
@@ -176,13 +177,18 @@ BEGIN
   VALUES (
     NEW.id,
     final_username::citext,
-    coalesce(
-      NEW.raw_user_meta_data->>'full_name',
-      NEW.raw_user_meta_data->>'name',
-      final_username
+    left(
+      coalesce(
+        nullif(trim(NEW.raw_user_meta_data->>'full_name'), ''),
+        nullif(trim(NEW.raw_user_meta_data->>'display_name'), ''),
+        nullif(trim(NEW.raw_user_meta_data->>'name'), ''),
+        final_username
+      ),
+      60
     ),
     NEW.raw_user_meta_data->>'avatar_url'
-  );
+  )
+  ON CONFLICT (auth_user_id) DO NOTHING;
 
   RETURN NEW;
 END;
@@ -314,7 +320,7 @@ CREATE TRIGGER user_settings_updated_at
 
 -- Auto-create default settings on user creation
 CREATE OR REPLACE FUNCTION handle_new_user_settings()
-RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER AS $$
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   INSERT INTO user_settings (user_id)
   VALUES (NEW.id)
@@ -366,7 +372,7 @@ CREATE POLICY "settings_update_own"
 -- Used across RLS policies and backend checks.
 
 CREATE OR REPLACE FUNCTION is_blocked(user_a UUID, user_b UUID)
-RETURNS BOOLEAN LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+RETURNS BOOLEAN LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   RETURN EXISTS (
     SELECT 1 FROM social_relationships

@@ -59,6 +59,28 @@ socialFeedRouter.post('/posts/:id/like', requireAuth, async (req: Request, res: 
   }
 });
 
+socialFeedRouter.delete('/posts/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const postId = String(req.params['id']);
+    const result = await communityFeedService.deletePost(user.id, postId);
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message || 'Failed to delete post' });
+  }
+});
+
+socialFeedRouter.delete('/comments/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const commentId = String(req.params['id']);
+    const result = await communityFeedService.deleteComment(user.id, commentId);
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message || 'Failed to delete comment' });
+  }
+});
+
 // ─── Comments ─────────────────────────────────────────────────────────────────
 
 socialFeedRouter.get('/posts/:id/comments', async (req: Request, res: Response): Promise<void> => {

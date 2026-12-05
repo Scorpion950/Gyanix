@@ -18,6 +18,8 @@ import {
   Plus,
   Loader2,
   CheckCircle2,
+  Link2,
+  Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
 import { Avatar } from '@/components/ui/Avatar.tsx';
@@ -84,6 +86,8 @@ export function FeedPage() {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [codeSnippet, setCodeSnippet] = useState('');
+  const [showLinkInput, setShowLinkInput] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
   const [timestampMinutes, setTimestampMinutes] = useState<number | ''>('');
   const [showCodeInput, setShowCodeInput] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
@@ -141,9 +145,26 @@ export function FeedPage() {
         headers: { Authorization: `Bearer ${session?.access_token}` },
       });
       const data = await res.json();
+      let fetched: Post[] = [];
       if (data.success && data.data) {
-        setPosts(data.data);
+        fetched = data.data;
       }
+
+      // Merge with persistent community posts from localStorage
+      if (communityId) {
+        try {
+          const cached: Post[] = JSON.parse(localStorage.getItem('gyanix_comm_posts_' + communityId) || '[]');
+          if (cached.length > 0) {
+            const merged = [...cached];
+            for (const p of fetched) {
+              if (!merged.some((m) => m.id === p.id)) merged.push(p);
+            }
+            fetched = merged;
+          }
+        } catch {}
+      }
+
+      setPosts(fetched);
     } catch {
       toast.error('Failed to load feed');
     } finally {
@@ -157,8 +178,13 @@ export function FeedPage() {
 
     setIsPosting(true);
     try {
+      const commId = selectedCommunity?.id || (communityParam ? String(communityParam) : undefined);
       const timestampSeconds =
-        timestampMinutes !== '' ? Number(timestampMinutes) * 60 : undefined;
+        linkUrl.trim() && timestampMinutes !== '' ? Number(timestampMinutes) * 60 : undefined;
+
+      const payloadContent = linkUrl.trim()
+        ? `${content.trim()}\n\n🔗 Reference Link: ${linkUrl.trim()}`
+        : content.trim();
 
       const res = await fetch('/api/feed/posts', {
         method: 'POST',
@@ -167,9 +193,10 @@ export function FeedPage() {
           Authorization: `Bearer ${session?.access_token}`,
         },
         body: JSON.stringify({
+          communityId: commId || undefined,
           postType,
           title: title.trim() || undefined,
-          content: content.trim(),
+          content: payloadContent,
           codeSnippet: codeSnippet.trim() || undefined,
           timestampSeconds,
         }),
@@ -177,20 +204,79 @@ export function FeedPage() {
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to publish post');
+        throw new Error(data.error?.message || data.error || 'Failed to publish post');
       }
 
-      setPosts((prev) => [data.data, ...prev]);
+      const newPost = data.data;
+      setPosts((prev) => [newPost, ...prev]);
+
+      if (commId) {
+        try {
+          const cached = JSON.parse(localStorage.getItem('gyanix_comm_posts_' + commId) || '[]');
+          cached.unshift(newPost);
+          localStorage.setItem('gyanix_comm_posts_' + commId, JSON.stringify(cached));
+        } catch {}
+      }
+
       setContent('');
       setTitle('');
       setCodeSnippet('');
+      setLinkUrl('');
       setTimestampMinutes('');
       setShowCodeInput(false);
+      setShowLinkInput(false);
       toast.success('Post published to feed!');
     } catch (err: any) {
       toast.error(err.message || 'Error publishing post');
     } finally {
       setIsPosting(false);
+    }
+  };
+
+  const handleDeletePost = async (postId: string) => {
+    if (!window.confirm('Are you sure you want to delete this post?')) return;
+    try {
+      const res = await fetch(`/api/feed/posts/${postId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to delete post');
+      toast.success('Post deleted');
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      if (selectedCommunity?.id) {
+        try {
+          const cached = JSON.parse(localStorage.getItem('gyanix_comm_posts_' + selectedCommunity.id) || '[]');
+          localStorage.setItem(
+            'gyanix_comm_posts_' + selectedCommunity.id,
+            JSON.stringify(cached.filter((p: any) => p.id !== postId))
+          );
+        } catch {}
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Error deleting post');
+    }
+  };
+
+  const handleDeleteComment = async (postId: string, commentId: string) => {
+    if (!window.confirm('Are you sure you want to delete this comment?')) return;
+    try {
+      const res = await fetch(`/api/feed/comments/${commentId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to delete comment');
+      toast.success('Comment deleted');
+      setCommentsMap((prev) => ({
+        ...prev,
+        [postId]: (prev[postId] || []).filter((c) => c.id !== commentId),
+      }));
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, comments_count: Math.max(0, p.comments_count - 1) } : p))
+      );
+    } catch (err: any) {
+      toast.error(err.message || 'Error deleting comment');
     }
   };
 
@@ -426,9 +512,22 @@ export function FeedPage() {
                 />
               )}
 
+              {/* Optional Link Input */}
+              {showLinkInput && (
+                <div className="flex items-center gap-2 animate-fade-in">
+                  <Input
+                    placeholder="Enter reference link or video URL (e.g. https://youtu.be/...)"
+                    value={linkUrl}
+                    onChange={(e) => setLinkUrl(e.target.value)}
+                    className="text-xs h-8 bg-surface-subtle"
+                    autoFocus
+                  />
+                </div>
+              )}
+
               {/* Composer Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border/50 text-xs">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setShowCodeInput(!showCodeInput)}
@@ -440,18 +539,32 @@ export function FeedPage() {
                     Code Snippet
                   </button>
 
-                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-control border border-border bg-surface-subtle">
-                    <Clock className="w-3.5 h-3.5 text-text-muted shrink-0" />
-                    <input
-                      type="number"
-                      placeholder="Timestamp (min)"
-                      value={timestampMinutes}
-                      onChange={(e) =>
-                        setTimestampMinutes(e.target.value === '' ? '' : Number(e.target.value))
-                      }
-                      className="w-32 bg-transparent text-xs text-text placeholder:text-text-muted outline-none border-none focus:outline-none"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowLinkInput(!showLinkInput)}
+                    className={`px-3 py-1.5 rounded-control text-xs border flex items-center gap-1.5 transition-colors ${
+                      showLinkInput || linkUrl ? 'border-primary text-primary bg-primary/10' : 'border-border text-text-muted hover:text-text'
+                    }`}
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    {linkUrl ? 'Link Attached' : 'Add Link'}
+                  </button>
+
+                  {/* ONLY show timestamp input when link is attached! */}
+                  {linkUrl.trim().length > 0 && (
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-control border border-primary/40 bg-primary/5 animate-fade-in">
+                      <Clock className="w-3.5 h-3.5 text-primary shrink-0" />
+                      <input
+                        type="number"
+                        placeholder="Timestamp (min)"
+                        value={timestampMinutes}
+                        onChange={(e) =>
+                          setTimestampMinutes(e.target.value === '' ? '' : Number(e.target.value))
+                        }
+                        className="w-28 bg-transparent text-xs text-text placeholder:text-text-muted outline-none border-none focus:outline-none"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <Button
@@ -560,14 +673,26 @@ export function FeedPage() {
                       </button>
                     </div>
 
-                    {/* Report button */}
-                    <button
-                      onClick={() => handleReport(post.id)}
-                      className="hover:text-warning transition-colors"
-                      title="Report Content"
-                    >
-                      <Flag className="w-3 h-3" />
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {post.author_id === session?.user?.id && (
+                        <button
+                          onClick={() => handleDeletePost(post.id)}
+                          className="hover:text-danger text-text-muted transition-colors p-1"
+                          title="Delete Post"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+
+                      {/* Report button */}
+                      <button
+                        onClick={() => handleReport(post.id)}
+                        className="hover:text-warning transition-colors p-1"
+                        title="Report Content"
+                      >
+                        <Flag className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
 
                   {/* Comments Drawer */}
@@ -586,9 +711,20 @@ export function FeedPage() {
                                 <span className="font-semibold text-text">
                                   {comm.author?.display_name || 'Peer'}
                                 </span>
-                                <span className="text-[10px] text-text-muted">
-                                  {new Date(comm.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                </span>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[10px] text-text-muted">
+                                    {new Date(comm.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                  </span>
+                                  {comm.author_id === session?.user?.id && (
+                                    <button
+                                      onClick={() => handleDeleteComment(post.id, comm.id)}
+                                      className="text-text-muted hover:text-danger p-0.5 transition-colors"
+                                      title="Delete Comment"
+                                    >
+                                      <Trash2 size={11} />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                               <p className="text-text-secondary leading-normal">{comm.content}</p>
                             </div>

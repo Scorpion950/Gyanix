@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 const buttonVariants = cva(
   [
     "inline-flex items-center justify-center gap-2 font-medium",
-    "transition-colors duration-micro",
+    "transition-[background,box-shadow,transform] duration-micro active:scale-[.985]",
     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2",
     "disabled:pointer-events-none disabled:opacity-50",
     "select-none whitespace-nowrap",
@@ -18,11 +18,11 @@ const buttonVariants = cva(
       variant: {
         default: [
           "bg-primary text-primary-foreground",
-          "hover:bg-primary/90 active:bg-primary/80",
+          "shadow-sm shadow-primary/15 hover:bg-primary/90 hover:shadow-md active:bg-primary/80",
         ],
         secondary: [
           "bg-surface text-text-default border border-border",
-          "hover:bg-surface-raised active:bg-surface-raised/80",
+          "hover:bg-surface-raised hover:border-primary/20 active:bg-surface-raised/80",
         ],
         ghost: [
           "bg-transparent text-text-default",

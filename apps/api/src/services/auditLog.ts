@@ -27,7 +27,7 @@ export async function writeAuditLog(options: AuditLogOptions): Promise<void> {
   });
 
   if (error) {
-    console.error(`[audit] Failed to write log: ${error.message}`);
+    console.error('[audit] Failed to write log.');
   }
 }
 

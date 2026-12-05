@@ -3,18 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Gyanix — AI-powered social and collaborative learning platform for students, developers and self-learners." />
+    <meta name="description" content="Gyanix brings learning paths, AI roadmaps, coding practice, notes, and study friends together in one workspace." />
+    <meta name="page-type" content="software" />
+    <meta name="site-kind" content="software" />
 
     <!-- Favicon -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
     <!-- Open Graph / Social preview -->
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Gyanix — Learn Together, Grow Together" />
     <meta property="og:description" content="AI-powered collaborative learning platform combining the productivity of Notion with the community energy of Discord." />
-    <meta property="og:image" content="/og-image.png" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content="summary" />
 
     <title>Gyanix</title>
 
@@ -31,7 +31,7 @@
 
         try {
           const raw = localStorage.getItem(STORAGE_KEY);
-          let theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+          let theme = 'light';
           if (raw) {
             if (raw.startsWith('{')) {
               const parsed = JSON.parse(raw);
@@ -49,7 +49,7 @@
           }
           document.documentElement.setAttribute('data-theme', theme);
         } catch (_e) {
-          document.documentElement.classList.add('dark');
+          document.documentElement.classList.remove('dark');
         }
       })();
     </script>

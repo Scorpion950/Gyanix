@@ -102,12 +102,12 @@ export default {
 
       // ─── Border Radius ────────────────────────────────────────────────────
       borderRadius: {
-        'control': '0.5rem',   // 8px — controls, inputs
-        'card': '0.75rem',     // 12px — cards
-        'modal': '1rem',       // 16px — modals, sheets
-        lg: '0.75rem',         // shadcn alias → card
-        md: '0.5rem',          // shadcn alias → control
-        sm: '0.375rem',        // 6px
+        'control': '0.75rem',  // 12px — friendly, comfortably tappable controls
+        'card': '1.25rem',    // 20px — soft spacious surfaces
+        'modal': '1.5rem',    // 24px — dialogs and sheets
+        lg: '1rem',
+        md: '0.75rem',
+        sm: '0.5rem',
       },
 
       // ─── Breakpoints ──────────────────────────────────────────────────────
@@ -124,7 +124,7 @@ export default {
       // Minimal — use surface layering in dark mode
       boxShadow: {
         'popover': '0 4px 24px -4px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06)',
-        'card': 'none',       // cards use border only
+        'card': '0 8px 28px -18px rgba(48, 54, 100, .27), 0 2px 5px rgba(48, 54, 100, .035)',
         'none': 'none',
       },
 

@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
-import { Search, Plus, Menu, FileText, BookOpen, Sparkles, ClipboardCheck, FolderKanban, BarChart3, Play, Pause, RotateCcw } from 'lucide-react';
+import { Search, Plus, Menu, FileText, BookOpen, Sparkles, ClipboardCheck, FolderKanban, BarChart3, Play, Pause, RotateCcw, Timer, LogOut } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { useUIStore } from '@/stores/uiStore.ts';
 import { usePomodoroStore } from '@/stores/pomodoroStore.ts';
+import { supabase } from '@/lib/supabase.ts';
 import { ThemeToggle } from '@/components/ui/ThemeToggle.tsx';
 import { NotificationBell } from './NotificationBell.tsx';
 import { cn } from '@/lib/utils.ts';
@@ -10,11 +11,21 @@ import { GyanixLogoMark } from '@/assets/Logo.tsx';
 import { useNavigate, Link } from 'react-router-dom';
 
 export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
-  const { session } = useAuthStore();
+  const { session, clearSession } = useAuthStore();
   const { setMobileMenuOpen } = useUIStore();
   const navigate = useNavigate();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const quickAddRef = useRef<HTMLDivElement>(null);
+
+  async function handleSignOut() {
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // Clear local session even if network signOut fails
+    }
+    clearSession();
+    navigate('/', { replace: true });
+  }
 
   // Global Pomodoro Timer state
   const { isRunning, timeLeft, tick, externalSession, activeProblemTitle, togglePlayPause, resetTimer } = usePomodoroStore();
@@ -52,12 +63,12 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
   ];
 
   return (
-    <header className="h-14 flex items-center gap-3 px-4 border-b border-border bg-surface flex-shrink-0 z-10">
+    <header className={cn('workspace-topbar h-[72px] flex items-center gap-3 px-4 sm:px-6 border-b border-border/70 bg-surface flex-shrink-0 z-10', (isRunning || timeLeft < 1500) && 'workspace-timer-active')}>
       {/* Mobile menu button */}
       <button
         onClick={() => setMobileMenuOpen(true)}
         className={cn(
-          'lg:hidden flex items-center justify-center w-9 h-9 rounded-control',
+          'lg:hidden flex items-center justify-center w-11 h-11 rounded-control',
           'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
           'transition-colors duration-micro focus-visible:outline-none',
           'focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
@@ -75,7 +86,7 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
           title="Go to Dashboard"
         >
           <GyanixLogoMark className="h-6 w-6 text-primary flex-shrink-0" />
-          <span className="font-heading font-semibold text-sm text-text-default">Gyanix</span>
+          <span className="workspace-mobile-wordmark font-heading font-semibold text-sm text-text-default">Gyanix</span>
         </Link>
       </div>
 
@@ -84,8 +95,8 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
         <button
           onClick={onSearchClick}
           className={cn(
-            'flex items-center gap-2.5 w-full px-4 h-9 rounded-full',
-            'bg-surface-subtle border border-border text-text-muted text-xs',
+            'flex items-center gap-2.5 w-full px-4 h-11 rounded-full',
+            'bg-background border border-border/80 text-text-muted text-xs',
             'hover:border-primary/50 hover:bg-surface transition-all duration-micro cursor-pointer',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
           )}
@@ -104,9 +115,9 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
 
       {/* Live Active Pomodoro Timer Pill */}
       {(isRunning || timeLeft < 1500) && (
-        <div className="flex items-center gap-2 px-3 py-1 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-mono font-medium shadow-xs">
+        <div className="workspace-timer flex items-center gap-2 px-3 py-1 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-mono font-medium shadow-xs">
           <span className="flex items-center gap-1.5">
-            <span className="text-sm">🍅</span>
+            <Timer size={15} aria-hidden="true" />
             <span className="font-bold">{timeFormatted}</span>
           </span>
 
@@ -141,7 +152,7 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
         <button
           onClick={onSearchClick}
           className={cn(
-            'md:hidden flex items-center justify-center w-9 h-9 rounded-control',
+            'md:hidden flex items-center justify-center w-11 h-11 rounded-control',
             'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
             'transition-colors duration-micro',
           )}
@@ -151,11 +162,11 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
         </button>
 
         {/* Quick add dropdown */}
-        <div className="relative" ref={quickAddRef}>
+        <div className="workspace-quick-add relative" ref={quickAddRef}>
           <button
             onClick={() => setQuickAddOpen((prev) => !prev)}
             className={cn(
-              'flex items-center justify-center w-9 h-9 rounded-control',
+              'flex items-center justify-center w-11 h-11 rounded-control',
               'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
               'transition-colors duration-micro focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
               quickAddOpen && 'bg-surface-subtle text-text-default',
@@ -167,7 +178,7 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
           </button>
 
           {quickAddOpen && (
-            <div className="absolute right-0 mt-2 w-64 p-1.5 rounded-lg border border-border bg-surface shadow-2xl z-50">
+            <div className="absolute right-0 mt-2 w-[min(18rem,calc(100vw-1.25rem))] p-2 rounded-card border border-border bg-surface shadow-popover z-50">
               <div className="px-2 py-1.5 border-b border-border mb-1">
                 <p className="text-2xs font-semibold uppercase tracking-wider text-text-muted">Create New</p>
               </div>
@@ -181,7 +192,7 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
                         setQuickAddOpen(false);
                         navigate(action.to);
                       }}
-                      className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-control text-left hover:bg-surface-subtle transition-colors group"
+                      className="w-full min-h-11 flex items-start gap-2.5 px-2.5 py-2 rounded-control text-left hover:bg-surface-subtle transition-colors group"
                     >
                       <Icon size={16} className="text-primary mt-0.5 flex-shrink-0" />
                       <div>
@@ -202,13 +213,13 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
         <NotificationBell />
 
         {/* Theme toggle */}
-        <ThemeToggle />
+        <div className="workspace-theme-action"><ThemeToggle /></div>
 
         {/* Profile avatar */}
         <button
           onClick={() => navigate('/profile')}
           className={cn(
-            'flex items-center justify-center w-9 h-9 rounded-full',
+            'flex items-center justify-center w-11 h-11 rounded-full',
             'bg-primary/10 text-primary text-xs font-semibold',
             'hover:bg-primary/20 transition-colors duration-micro',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
@@ -217,6 +228,20 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
           title="Profile & Settings"
         >
           {session?.user.email?.[0]?.toUpperCase() ?? 'U'}
+        </button>
+
+        {/* Sign out */}
+        <button
+          onClick={handleSignOut}
+          className={cn(
+            'flex items-center justify-center w-11 h-11 rounded-control',
+            'text-text-secondary hover:text-danger hover:bg-surface-subtle',
+            'transition-colors duration-micro focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+          )}
+          aria-label="Sign out"
+          title="Sign out"
+        >
+          <LogOut size={17} strokeWidth={1.5} />
         </button>
       </div>
     </header>

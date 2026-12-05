@@ -25,7 +25,8 @@ function getInitialTheme(): Theme {
         return raw;
       }
     }
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    // New visitors see the warm, light Gyanix design. Keep persisted choices.
+    return 'light';
   } catch {
     return 'light';
   }

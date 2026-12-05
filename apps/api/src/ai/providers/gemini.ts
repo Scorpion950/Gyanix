@@ -38,8 +38,6 @@ export class GeminiAdapter implements AIProviderAdapter {
     ];
     const uniqueModels = [...new Set(candidateModels)];
 
-    let lastError: any = null;
-
     for (const modelName of uniqueModels) {
       try {
         const modelConfig: any = {
@@ -76,13 +74,12 @@ export class GeminiAdapter implements AIProviderAdapter {
 
         const outcome = await Promise.race([fetchPromise, timeoutPromise]);
         if (outcome) return outcome;
-      } catch (err: any) {
-        lastError = err;
+      } catch {
         // Continue to try next candidate model
       }
     }
 
-    console.warn('[GeminiAdapter] API calls failed across candidate models, falling back to local reasoning:', lastError?.message);
+    console.warn('[GeminiAdapter] API calls failed across candidate models; falling back to local reasoning.');
     return this.generateMockFallback(options);
   }
 

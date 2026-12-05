@@ -4,8 +4,8 @@ import { cn } from "@/lib/utils";
 
 const cardVariants = cva(
   [
-    "rounded-card border border-border bg-surface",
-    "transition-colors duration-micro",
+    "rounded-card border border-border/85 bg-surface shadow-card",
+    "transition-[background,border-color,box-shadow,transform] duration-default",
   ],
   {
     variants: {
@@ -13,7 +13,7 @@ const cardVariants = cva(
         default: "",
         interactive: [
           "cursor-pointer",
-          "hover:border-primary/60 hover:bg-surface-raised",
+          "hover:-translate-y-0.5 hover:border-primary/30 hover:bg-surface-raised hover:shadow-popover",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2",
           "active:bg-surface-raised/80",
         ],

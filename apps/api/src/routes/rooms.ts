@@ -42,6 +42,22 @@ roomsRouter.get('/:id', async (req: Request, res: Response, next: NextFunction):
   }
 });
 
+// Join Room by Code
+roomsRouter.post('/join-by-code', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const { code, pin } = req.body as { code: string; pin?: string };
+    if (!code) {
+      res.status(400).json({ success: false, error: { message: 'Room code is required' } });
+      return;
+    }
+    const room = await roomService.joinRoom(code.trim(), user.id, pin?.trim());
+    res.json({ success: true, data: room });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Join Room
 roomsRouter.post('/:id/join', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {

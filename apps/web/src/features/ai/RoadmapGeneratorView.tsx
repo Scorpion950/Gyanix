@@ -72,19 +72,45 @@ export function RoadmapGeneratorView() {
   const [isApproving, setIsApproving] = useState(false);
 
   useEffect(() => {
+    // 1. Immediately hydrate from localStorage so saved curriculums never disappear on page change
+    if (typeof window !== 'undefined') {
+      try {
+        const cached = localStorage.getItem('gyanix_saved_roadmaps');
+        if (cached) {
+          const list = JSON.parse(cached);
+          if (Array.isArray(list) && list.length > 0) {
+            setPreviousRoadmaps(list);
+            setActiveRoadmap(list[0]);
+          }
+        }
+      } catch {}
+    }
     fetchUserRoadmaps();
   }, []);
 
   const fetchUserRoadmaps = async () => {
     try {
       const res = await fetch('/api/ai/roadmaps', {
-        headers: { Authorization: `Bearer ${session?.access_token}` },
+        headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {},
       });
       const data = await res.json();
       if (data.success && data.data) {
-        setPreviousRoadmaps(data.data);
-        if (data.data.length > 0 && !activeRoadmap) {
-          setActiveRoadmap(data.data[0]);
+        let localList: any[] = [];
+        try {
+          localList = JSON.parse(localStorage.getItem('gyanix_saved_roadmaps') || '[]');
+        } catch {}
+
+        const map = new Map<string, any>();
+        for (const item of localList) map.set(item.id || item.topic, item);
+        for (const item of data.data) map.set(item.id || item.topic, item);
+        const merged = Array.from(map.values());
+
+        if (merged.length > 0) {
+          setPreviousRoadmaps(merged);
+          localStorage.setItem('gyanix_saved_roadmaps', JSON.stringify(merged));
+          if (!activeRoadmap) {
+            setActiveRoadmap(merged[0]);
+          }
         }
       }
     } catch {
@@ -122,7 +148,13 @@ export function RoadmapGeneratorView() {
       }
 
       setActiveRoadmap(data.data);
-      setPreviousRoadmaps((prev) => [data.data, ...prev]);
+      setPreviousRoadmaps((prev) => {
+        const next = [data.data, ...prev.filter((p) => p.id !== data.data.id && p.topic !== data.data.topic)];
+        try {
+          localStorage.setItem('gyanix_saved_roadmaps', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
       toast.success('Curriculum generated successfully!');
     } catch (err: any) {
       toast.error(err.message || 'Error communicating with AI service');
@@ -249,7 +281,7 @@ export function RoadmapGeneratorView() {
           {previousRoadmaps.length > 0 && (
             <div className="space-y-3">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-text-muted px-1">
-                Your Saved Curricula
+                Your Saved Curriculums
               </h2>
               <div className="space-y-2">
                 {previousRoadmaps.map((r) => (

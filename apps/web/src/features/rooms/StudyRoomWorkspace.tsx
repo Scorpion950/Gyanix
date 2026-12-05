@@ -20,18 +20,27 @@ import {
   ArrowLeft,
   Loader2,
   Trash2,
+  Copy,
+  Check,
+  Shield,
+  MessageSquare,
+  Lock,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
 import { Avatar } from '@/components/ui/Avatar.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { Badge } from '@/components/ui/Badge.tsx';
 import { useAuthStore } from '@/stores/authStore.ts';
+import { cn } from '@/lib/utils.ts';
 import { toast } from 'sonner';
 
 interface RoomDetails {
   id: string;
   name: string;
   topic: string;
+  join_code?: string;
+  access_code?: string | null;
+  is_private?: boolean;
   current_video_url?: string | null;
   current_timestamp_seconds: number;
   is_video_playing: boolean;
@@ -68,17 +77,26 @@ export function StudyRoomWorkspace() {
   const [isMicOn, setIsMicOn] = useState(true);
   const [isVideoOn, setIsVideoOn] = useState(false);
 
-  // In-room chat
+  // Video State & URL changer for Watch Together
+  const [videoInputUrl, setVideoInputUrl] = useState('');
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [videoTimestamp, setVideoTimestamp] = useState(0);
+
+  // In-room chat with global & private recipient targeting
+  const [chatTarget, setChatTarget] = useState<'global' | string>('global');
   const [chatMessages, setChatMessages] = useState<
-    Array<{ id: string; sender: string; text: string; timestamp?: string }>
+    Array<{
+      id: string;
+      sender: string;
+      text: string;
+      isPrivate?: boolean | undefined;
+      targetName?: string | undefined;
+      timestamp?: string | undefined;
+    }>
   >([
     { id: '1', sender: 'System', text: 'Welcome to the collaborative study room!' },
   ]);
   const [chatInput, setChatInput] = useState('');
-
-  // Video State
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [videoTimestamp, setVideoTimestamp] = useState(0);
 
   // Whiteboard Canvas State
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -125,20 +143,96 @@ export function StudyRoomWorkspace() {
     navigate('/rooms');
   };
 
+  const handleLoadVideo = async () => {
+    if (!videoInputUrl.trim() || !id) return;
+    const url = videoInputUrl.trim();
+    setRoom((prev) => (prev ? { ...prev, current_video_url: url } : null));
+
+    try {
+      await fetch(`/api/rooms/${id}/sync`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token}`,
+        },
+        body: JSON.stringify({
+          currentVideoUrl: url,
+          timestampSeconds: 0,
+          isPlaying: true,
+        }),
+      });
+      toast.success('Video loaded! Watching together.');
+      setVideoInputUrl('');
+    } catch {
+      toast.error('Failed to sync video');
+    }
+  };
+
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim()) return;
 
-    setChatMessages((prev) => [
-      ...prev,
-      {
-        id: Math.random().toString(),
-        sender: 'You',
-        text: chatInput.trim(),
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
+    const isPrivate = chatTarget !== 'global';
+    const targetPeer = room?.participants?.find((p) => p.user_id === chatTarget);
+    const targetName = isPrivate
+      ? targetPeer?.user?.display_name || targetPeer?.user?.username || 'Peer'
+      : undefined;
+
+    const newMsg = {
+      id: Math.random().toString(),
+      sender: 'You',
+      text: chatInput.trim(),
+      isPrivate: isPrivate ? true : undefined,
+      targetName: targetName || undefined,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    setChatMessages((prev) => [...prev, newMsg]);
     setChatInput('');
+
+    // Save to localStorage for Messages page sync (/messages)
+    try {
+      const roomConvs = JSON.parse(localStorage.getItem('gyanix_room_conversations') || '[]');
+      const convTitle = isPrivate
+        ? `DM: ${targetName} (${room?.name || 'Study Room'})`
+        : `Study Room: ${room?.name || 'Room'}`;
+      const convId = isPrivate ? `room-dm-${chatTarget}` : `room-${id}`;
+      const existingConvIdx = roomConvs.findIndex((c: any) => c.id === convId);
+      const convObj = {
+        id: convId,
+        type: isPrivate ? 'direct' : 'group',
+        title: convTitle,
+        updated_at: new Date().toISOString(),
+        otherUser: isPrivate ? targetPeer?.user : null,
+        latestMessage: {
+          id: newMsg.id,
+          content: newMsg.text,
+          created_at: new Date().toISOString(),
+        },
+      };
+      if (existingConvIdx >= 0) {
+        roomConvs[existingConvIdx] = convObj;
+      } else {
+        roomConvs.unshift(convObj);
+      }
+      localStorage.setItem('gyanix_room_conversations', JSON.stringify(roomConvs));
+
+      const msgList = JSON.parse(localStorage.getItem(`gyanix_conv_msgs_${convId}`) || '[]');
+      msgList.push({
+        id: newMsg.id,
+        conversation_id: convId,
+        sender_id: session?.user?.id || 'me',
+        content: newMsg.text,
+        is_pinned: false,
+        created_at: new Date().toISOString(),
+        sender: {
+          id: session?.user?.id || 'me',
+          username: session?.user?.email?.split('@')[0] || 'me',
+          display_name: 'You',
+        },
+      });
+      localStorage.setItem(`gyanix_conv_msgs_${convId}`, JSON.stringify(msgList));
+    } catch {}
   };
 
   // Whiteboard Canvas Drawing Logic
@@ -225,11 +319,30 @@ export function StudyRoomWorkspace() {
           </Button>
 
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg font-bold text-text">{room.name}</h1>
               <Badge variant="outline" className="text-[10px] text-primary">
                 {room.topic}
               </Badge>
+              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-subtle border border-border text-xs font-mono">
+                <span className="text-text-muted">Code:</span>
+                <strong className="text-primary font-bold">{room.join_code || `GYN-${room.id.slice(0, 4).toUpperCase()}`}</strong>
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(room.join_code || `GYN-${room.id.slice(0, 4).toUpperCase()}`);
+                    toast.success('Room code copied to clipboard!');
+                  }}
+                  className="hover:text-primary transition-colors ml-1 p-0.5"
+                  title="Copy Join Code"
+                >
+                  <Copy size={12} />
+                </button>
+              </div>
+              {room.is_private && (
+                <Badge variant="outline" className="text-[10px] text-amber-500 flex items-center gap-1">
+                  <Lock size={10} /> Private Room
+                </Badge>
+              )}
             </div>
           </div>
         </div>
@@ -286,6 +399,25 @@ export function StudyRoomWorkspace() {
         <div className="lg:col-span-8 rounded-xl border border-border bg-surface overflow-hidden flex flex-col h-[680px]">
           {activeTab === 'video' ? (
             <div className="flex-1 flex flex-col justify-between bg-black">
+              {/* In-Room Watch Together URL Bar */}
+              <div className="p-2 bg-surface border-b border-border flex items-center gap-2">
+                <Video className="w-4 h-4 text-primary shrink-0" />
+                <Input
+                  placeholder="Paste YouTube link to change or watch video together with peers..."
+                  value={videoInputUrl}
+                  onChange={(e) => setVideoInputUrl(e.target.value)}
+                  className="text-xs h-8 bg-background"
+                />
+                <Button
+                  size="sm"
+                  onClick={handleLoadVideo}
+                  disabled={!videoInputUrl.trim()}
+                  className="h-8 px-3 text-xs bg-primary text-white shrink-0"
+                >
+                  Load Video
+                </Button>
+              </div>
+
               {ytId ? (
                 <div className="relative w-full h-full aspect-video">
                   <iframe
@@ -301,7 +433,7 @@ export function StudyRoomWorkspace() {
                   <Play className="w-12 h-12 mb-3 text-text-muted/60" />
                   <p className="text-sm font-semibold">No video loaded in this room.</p>
                   <p className="text-xs text-text-secondary mt-1">
-                    Paste a YouTube link in the room settings to watch together.
+                    Paste any YouTube video link in the bar above to watch together.
                   </p>
                 </div>
               )}
@@ -419,16 +551,51 @@ export function StudyRoomWorkspace() {
 
           {/* In-Room Realtime Chat */}
           <div className="flex-1 flex flex-col justify-between overflow-hidden">
+            {/* Chat Target / Recipient Selector */}
+            <div className="p-2 border-b border-border bg-surface-subtle flex items-center gap-2 text-2xs">
+              <span className="text-text-muted font-medium shrink-0">Send to:</span>
+              <select
+                value={chatTarget}
+                onChange={(e) => setChatTarget(e.target.value)}
+                className="h-6 px-2 rounded bg-surface border border-border text-text font-medium text-2xs flex-1 focus:outline-none focus:ring-1 focus:ring-primary"
+              >
+                <option value="global">🌐 Everyone (Global Room)</option>
+                {room.participants
+                  ?.filter((p) => p.user_id !== session?.user?.id)
+                  .map((p, idx) => (
+                    <option key={idx} value={p.user_id}>
+                      🔒 DM: {p.user?.display_name || p.user?.username || 'Peer'}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
             <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
               {chatMessages.map((msg) => (
                 <div key={msg.id} className="space-y-0.5">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="font-bold text-text text-[11px]">{msg.sender}</span>
+                    {msg.isPrivate ? (
+                      <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-amber-500/10 text-amber-500 border border-amber-500/20">
+                        Private to {msg.targetName || 'Peer'}
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-primary/10 text-primary border border-primary/20">
+                        Global
+                      </span>
+                    )}
                     {msg.timestamp && (
                       <span className="text-[9px] text-text-muted">{msg.timestamp}</span>
                     )}
                   </div>
-                  <div className="p-2 rounded-lg bg-surface-subtle text-text-secondary text-xs">
+                  <div
+                    className={cn(
+                      'p-2 rounded-lg text-xs leading-relaxed',
+                      msg.isPrivate
+                        ? 'bg-amber-500/5 border border-amber-500/20 text-text font-medium'
+                        : 'bg-surface-subtle text-text-secondary'
+                    )}
+                  >
                     {msg.text}
                   </div>
                 </div>
@@ -438,7 +605,11 @@ export function StudyRoomWorkspace() {
             {/* Chat Input */}
             <form onSubmit={handleSendChat} className="p-3 border-t border-border flex items-center gap-2">
               <Input
-                placeholder="Message study peers..."
+                placeholder={
+                  chatTarget === 'global'
+                    ? 'Message everyone in room...'
+                    : `Send private DM...`
+                }
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 className="text-xs h-8"

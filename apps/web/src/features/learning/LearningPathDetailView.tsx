@@ -21,11 +21,16 @@ import {
   Lock,
   Globe,
   Users,
+  Edit3,
+  Edit2,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
 import { Badge } from '@/components/ui/Badge.tsx';
 import { Modal } from '@/components/ui/Modal.tsx';
+import { Input } from '@/components/ui/Input.tsx';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { cn, formatDuration } from '@/lib/utils.ts';
 import { toast } from 'sonner';
@@ -70,6 +75,20 @@ export function LearningPathDetailView() {
   const [isReplaceOpen, setIsReplaceOpen] = useState(false);
   const [replaceTargetItemId, setReplaceTargetItemId] = useState<string | null>(null);
 
+  // Edit Modals
+  const [isEditPathOpen, setIsEditPathOpen] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editVisibility, setEditVisibility] = useState<'private' | 'public' | 'friends'>('private');
+
+  const [isEditFolderOpen, setIsEditFolderOpen] = useState(false);
+  const [targetFolder, setTargetFolder] = useState<PathFolder | null>(null);
+  const [editingFolderTitle, setEditingFolderTitle] = useState('');
+
+  const [isEditItemOpen, setIsEditItemOpen] = useState(false);
+  const [targetItem, setTargetItem] = useState<PathDetailItem | null>(null);
+  const [editingItemTitle, setEditingItemTitle] = useState('');
+
   // Form states
   const [lectureUrl, setLectureUrl] = useState('');
   const [lectureCustomTitle, setLectureCustomTitle] = useState('');
@@ -93,6 +112,119 @@ export function LearningPathDetailView() {
       return json.data;
     },
     enabled: !!pathId,
+  });
+
+  // Edit Path mutation
+  const updatePathMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch(`${apiUrl}/learning-paths/${pathId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          title: editTitle.trim(),
+          description: editDescription.trim(),
+          visibility: editVisibility,
+        }),
+      });
+      const json = (await res.json()) as any;
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to update course');
+      return json.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      setIsEditPathOpen(false);
+      toast.success('Course details updated!');
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  // Edit folder mutation
+  const updateFolderMutation = useMutation({
+    mutationFn: async () => {
+      if (!targetFolder) return;
+      const res = await fetch(`${apiUrl}/learning-paths/folders/${targetFolder.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ title: editingFolderTitle.trim() }),
+      });
+      const json = (await res.json()) as any;
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to rename folder');
+      return json.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      setIsEditFolderOpen(false);
+      setTargetFolder(null);
+      toast.success('Folder renamed');
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  // Delete folder mutation
+  const deleteFolderMutation = useMutation({
+    mutationFn: async (folderId: string) => {
+      const res = await fetch(`${apiUrl}/learning-paths/folders/${folderId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = (await res.json()) as any;
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to delete folder');
+      return json.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      toast.success('Folder deleted');
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  // Edit lecture item custom title mutation
+  const updateItemMutation = useMutation({
+    mutationFn: async () => {
+      if (!targetItem) return;
+      const res = await fetch(`${apiUrl}/learning-paths/items/${targetItem.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ customTitle: editingItemTitle.trim() }),
+      });
+      const json = (await res.json()) as any;
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to update lecture');
+      return json.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      setIsEditItemOpen(false);
+      setTargetItem(null);
+      toast.success('Lecture title updated');
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  // Delete lecture item mutation
+  const deleteItemMutation = useMutation({
+    mutationFn: async (itemId: string) => {
+      const res = await fetch(`${apiUrl}/learning-paths/items/${itemId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = (await res.json()) as any;
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to remove lecture');
+      return json.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      toast.success('Lecture removed from course');
+    },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   // Add lecture mutation
@@ -182,6 +314,11 @@ export function LearningPathDetailView() {
   // Toggle lecture progress directly from syllabus tree
   const toggleProgressMutation = useMutation({
     mutationFn: async ({ itemId, status }: { itemId: string; status: LectureStatus }) => {
+      if (typeof window !== 'undefined' && pathId) {
+        const local = JSON.parse(localStorage.getItem('gyanix_progress_' + pathId) || '{}');
+        local[itemId] = { status, playback_seconds: status === 'completed' ? 1 : 0 };
+        localStorage.setItem('gyanix_progress_' + pathId, JSON.stringify(local));
+      }
       if (!token) return;
       await fetch(`${apiUrl}/learning-paths/items/${itemId}/progress`, {
         method: 'PATCH',
@@ -194,6 +331,7 @@ export function LearningPathDetailView() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      queryClient.invalidateQueries({ queryKey: ['recent-lecture'] });
       toast.success('Lecture status updated');
     },
   });
@@ -234,7 +372,8 @@ export function LearningPathDetailView() {
   const isOwner = session?.user.id === path.creator_id;
   const items: PathDetailItem[] = path.items || [];
   const folders: PathFolder[] = path.folders || [];
-  const userProgress: Record<string, any> = path.userProgress || {};
+  const localProgress = typeof window !== 'undefined' && pathId ? JSON.parse(localStorage.getItem('gyanix_progress_' + pathId) || '{}') : {};
+  const userProgress: Record<string, any> = { ...(path.userProgress || {}), ...localProgress };
 
   // Default selection
   const selectedItem = items.find((i) => i.id === selectedItemId) || items[0] || null;
@@ -327,12 +466,28 @@ export function LearningPathDetailView() {
               {path.description || 'Structured course path.'}
             </p>
 
-            <div className="flex items-center gap-4 mt-4 text-2xs font-mono text-text-muted">
+            <div className="flex flex-wrap items-center gap-4 mt-4 text-2xs font-mono text-text-muted">
               <span>{items.length} lectures total</span>
               <span>·</span>
               <span>
                 {items.filter((i) => userProgress[i.id]?.status === 'completed').length} completed
               </span>
+              {isOwner && (
+                <>
+                  <span>·</span>
+                  <button
+                    onClick={() => {
+                      setEditTitle(path.title);
+                      setEditDescription(path.description || '');
+                      setEditVisibility(path.visibility || 'private');
+                      setIsEditPathOpen(true);
+                    }}
+                    className="flex items-center gap-1 text-primary hover:underline font-semibold font-sans ml-1"
+                  >
+                    <Edit3 size={12} /> Edit Course & Visibility
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -359,11 +514,22 @@ export function LearningPathDetailView() {
                   item={item}
                   isSelected={selectedItem?.id === item.id}
                   progress={userProgress[item.id]}
+                  isOwner={isOwner}
                   onSelect={() => setSelectedItemId(item.id)}
                   onPlay={() => navigate(`/learning/player/${item.id}`)}
                   onToggleComplete={(targetId, nextStatus) =>
                     toggleProgressMutation.mutate({ itemId: targetId, status: nextStatus })
                   }
+                  onEdit={() => {
+                    setTargetItem(item);
+                    setEditingItemTitle(item.custom_title || item.video.title);
+                    setIsEditItemOpen(true);
+                  }}
+                  onDelete={() => {
+                    if (window.confirm('Delete this lecture from the course?')) {
+                      deleteItemMutation.mutate(item.id);
+                    }
+                  }}
                 />
               ))}
 
@@ -378,18 +544,46 @@ export function LearningPathDetailView() {
               return (
                 <div key={folder.id} className="pt-2 pb-1">
                   {/* Folder Header */}
-                  <button
-                    onClick={() => toggleFolder(folder.id)}
-                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-control text-xs font-semibold text-text-default hover:bg-surface-subtle transition-colors text-left"
-                  >
-                    <div className="flex items-center gap-2">
-                      {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                      <span>{folder.title}</span>
-                    </div>
-                    <span className="text-2xs font-mono text-text-muted">
-                      {folderCompletedCount}/{folderItems.length}
-                    </span>
-                  </button>
+                  <div className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-control text-xs font-semibold text-text-default hover:bg-surface-subtle transition-colors">
+                    <button
+                      onClick={() => toggleFolder(folder.id)}
+                      className="flex-1 flex items-center justify-between text-left"
+                    >
+                      <div className="flex items-center gap-2">
+                        {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                        <span>{folder.title}</span>
+                      </div>
+                      <span className="text-2xs font-mono text-text-muted mr-2">
+                        {folderCompletedCount}/{folderItems.length}
+                      </span>
+                    </button>
+                    {isOwner && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          onClick={() => {
+                            setTargetFolder(folder);
+                            setEditingFolderTitle(folder.title);
+                            setIsEditFolderOpen(true);
+                          }}
+                          className="p-1 rounded text-text-muted hover:text-text-default hover:bg-surface transition-colors"
+                          title="Rename Folder"
+                        >
+                          <Edit2 size={12} />
+                        </button>
+                        <button
+                          onClick={() => {
+                            if (window.confirm(`Delete folder "${folder.title}" and unfile its lectures?`)) {
+                              deleteFolderMutation.mutate(folder.id);
+                            }
+                          }}
+                          className="p-1 rounded text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
+                          title="Delete Folder"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
 
                   {/* Folder Items */}
                   {!isCollapsed && (
@@ -403,11 +597,22 @@ export function LearningPathDetailView() {
                             item={item}
                             isSelected={selectedItem?.id === item.id}
                             progress={userProgress[item.id]}
+                            isOwner={isOwner}
                             onSelect={() => setSelectedItemId(item.id)}
                             onPlay={() => navigate(`/learning/player/${item.id}`)}
                             onToggleComplete={(targetId, nextStatus) =>
                               toggleProgressMutation.mutate({ itemId: targetId, status: nextStatus })
                             }
+                            onEdit={() => {
+                              setTargetItem(item);
+                              setEditingItemTitle(item.custom_title || item.video.title);
+                              setIsEditItemOpen(true);
+                            }}
+                            onDelete={() => {
+                              if (window.confirm('Delete this lecture from the course?')) {
+                                deleteItemMutation.mutate(item.id);
+                              }
+                            }}
                           />
                         ))
                       )}
@@ -675,6 +880,135 @@ export function LearningPathDetailView() {
           </div>
         </Card>
       </Modal>
+
+      {/* Edit Course Details Modal */}
+      <Modal isOpen={isEditPathOpen} onClose={() => setIsEditPathOpen(false)}>
+        <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
+          <h2 className="text-lg font-heading font-bold text-text-default mb-1">Edit Course Details</h2>
+          <p className="text-xs text-text-secondary mb-4">
+            Update course title, description, or change visibility between private and public.
+          </p>
+
+          <div className="space-y-4 text-xs">
+            <div>
+              <label className="block font-medium text-text-secondary mb-1">Course Title *</label>
+              <input
+                type="text"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="w-full h-9 px-3 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none"
+                autoFocus
+              />
+            </div>
+
+            <div>
+              <label className="block font-medium text-text-secondary mb-1">Description</label>
+              <textarea
+                rows={3}
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                className="w-full p-2.5 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block font-medium text-text-secondary mb-1">Visibility</label>
+              <select
+                value={editVisibility}
+                onChange={(e) => setEditVisibility(e.target.value as any)}
+                className="w-full h-9 px-3 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none"
+              >
+                <option value="private">Private (Only you can view)</option>
+                <option value="public">Public (Discoverable by community)</option>
+                <option value="friends">Friends Only</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 mt-6">
+            <Button variant="ghost" size="sm" onClick={() => setIsEditPathOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              disabled={!editTitle.trim()}
+              isLoading={updatePathMutation.isPending}
+              onClick={() => updatePathMutation.mutate()}
+            >
+              Save Changes
+            </Button>
+          </div>
+        </Card>
+      </Modal>
+
+      {/* Rename Folder Modal */}
+      <Modal isOpen={isEditFolderOpen} onClose={() => setIsEditFolderOpen(false)}>
+        <Card className="w-full max-w-sm border border-border bg-surface p-6 shadow-popover">
+          <h2 className="text-lg font-heading font-bold text-text-default mb-4">Rename Folder</h2>
+          <div className="space-y-4 text-xs">
+            <div>
+              <label className="block font-medium text-text-secondary mb-1">Folder Title *</label>
+              <input
+                type="text"
+                value={editingFolderTitle}
+                onChange={(e) => setEditingFolderTitle(e.target.value)}
+                className="w-full h-9 px-3 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none"
+                autoFocus
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 mt-6">
+            <Button variant="ghost" size="sm" onClick={() => setIsEditFolderOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              disabled={!editingFolderTitle.trim()}
+              isLoading={updateFolderMutation.isPending}
+              onClick={() => updateFolderMutation.mutate()}
+            >
+              Save Title
+            </Button>
+          </div>
+        </Card>
+      </Modal>
+
+      {/* Rename Lecture Title Modal */}
+      <Modal isOpen={isEditItemOpen} onClose={() => setIsEditItemOpen(false)}>
+        <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
+          <h2 className="text-lg font-heading font-bold text-text-default mb-4">Edit Lecture Title</h2>
+          <div className="space-y-4 text-xs">
+            <div>
+              <label className="block font-medium text-text-secondary mb-1">Lecture Custom Title *</label>
+              <input
+                type="text"
+                value={editingItemTitle}
+                onChange={(e) => setEditingItemTitle(e.target.value)}
+                className="w-full h-9 px-3 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none"
+                autoFocus
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 mt-6">
+            <Button variant="ghost" size="sm" onClick={() => setIsEditItemOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              disabled={!editingItemTitle.trim()}
+              isLoading={updateItemMutation.isPending}
+              onClick={() => updateItemMutation.mutate()}
+            >
+              Save Title
+            </Button>
+          </div>
+        </Card>
+      </Modal>
     </div>
   );
 }
@@ -684,16 +1018,22 @@ function LectureTreeRow({
   item,
   isSelected,
   progress,
+  isOwner,
   onSelect,
   onPlay,
   onToggleComplete,
+  onEdit,
+  onDelete,
 }: {
   item: PathDetailItem;
   isSelected: boolean;
   progress?: { status: LectureStatus };
+  isOwner?: boolean;
   onSelect: () => void;
   onPlay: () => void;
   onToggleComplete: (itemId: string, nextStatus: LectureStatus) => void;
+  onEdit?: () => void;
+  onDelete?: () => void;
 }) {
   const status: LectureStatus = progress?.status || 'not_started';
   const isCompleted = status === 'completed';
@@ -727,11 +1067,35 @@ function LectureTreeRow({
         </span>
       </div>
 
-      <div className="flex items-center gap-2 flex-shrink-0">
+      <div className="flex items-center gap-1.5 flex-shrink-0">
         {!item.video.is_available && (
           <span title="Video unavailable">
             <AlertTriangle size={14} className="text-warning" />
           </span>
+        )}
+        {isOwner && (
+          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit?.();
+              }}
+              className="p-1 rounded text-text-muted hover:text-text-default hover:bg-surface-subtle transition-colors"
+              title="Edit Title"
+            >
+              <Edit2 size={12} />
+            </button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete?.();
+              }}
+              className="p-1 rounded text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
+              title="Delete Lecture"
+            >
+              <Trash2 size={12} />
+            </button>
+          </div>
         )}
         <button
           onClick={(e) => {

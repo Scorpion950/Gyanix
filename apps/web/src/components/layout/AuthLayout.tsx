@@ -1,47 +1,43 @@
-import { Outlet } from 'react-router-dom';
-import { GyanixLogoMark, GyanixWordmark } from '@/assets/Logo.tsx';
+import { Link, Outlet } from 'react-router-dom';
+import { ArrowLeft, ArrowUpRight, BookOpenCheck, BrainCircuit, Sparkles, Users } from 'lucide-react';
+import { GyanixLogoMark } from '@/assets/Logo.tsx';
+import { LaptopPreview } from '@/features/landing/LandingPage.tsx';
+import './auth-layout.css';
 
-/**
- * AuthLayout — split layout for login/register.
- * Desktop: brand panel left + form right
- * Mobile: form only
- */
+/** A clear, accessible auth experience that matches the public Gyanix site. */
 export function AuthLayout() {
   return (
-    <div className="min-h-screen flex">
-      {/* Brand panel — desktop only */}
-      <div className="hidden lg:flex flex-col justify-between w-1/2 bg-primary p-12 text-primary-foreground">
-        <div className="flex items-center gap-3">
-          <GyanixLogoMark size={36} monochrome className="text-primary-foreground" />
-          <GyanixWordmark size={28} className="text-primary-foreground" />
-        </div>
+    <div className="gyanix-auth">
+      <div className="auth-shell">
+        <aside className="auth-story" aria-label="About Gyanix">
+          <Link to="/" className="auth-brand" aria-label="Gyanix home">
+            <GyanixLogoMark size={38} /> <span>gyanix<span className="auth-brand-dot">.</span></span>
+          </Link>
+          <div className="auth-story-body">
+            <span className="auth-eyebrow"><Sparkles size={15} /> YOUR LEARNING, IN ONE PLACE</span>
+            <h2>Less juggling tabs.<br /><em>More learning.</em></h2>
+            <p>Save lectures, make a learning plan, practise what you know and keep growing with your study circle.</p>
+            <div className="auth-story-laptop" aria-hidden="true"><LaptopPreview compact /></div>
+          </div>
+          <div className="auth-story-features" aria-label="Gyanix features">
+            <span><BookOpenCheck size={17}/> Learning paths</span>
+            <span><BrainCircuit size={17}/> AI roadmaps</span>
+            <span><Users size={17}/> Study rooms</span>
+          </div>
+        </aside>
 
-        <div>
-          <blockquote className="text-2xl font-heading font-semibold leading-snug mb-4">
-            "Learn together,<br />grow together."
-          </blockquote>
-          <p className="text-sm opacity-80 max-w-sm leading-relaxed">
-            An AI-powered learning platform combining the productivity of a great notes app
-            with the community energy of your favourite chat. Build real skills, with real people.
-          </p>
-        </div>
-
-        <div className="text-xs opacity-60">
-          © 2026 Gyanix. Free for learners.
-        </div>
-      </div>
-
-      {/* Form panel */}
-      <div className="flex flex-col flex-1 items-center justify-center p-6 bg-background">
-        {/* Mobile logo */}
-        <div className="lg:hidden flex items-center gap-2 mb-10">
-          <GyanixLogoMark size={36} />
-          <GyanixWordmark size={26} className="text-text-default" />
-        </div>
-
-        <div className="w-full max-w-sm">
-          <Outlet />
-        </div>
+        <main className="auth-main" id="main-content">
+          <div className="auth-mobile-brand">
+            <Link to="/" className="auth-brand" aria-label="Gyanix home">
+              <GyanixLogoMark size={33}/> <span>gyanix<span className="auth-brand-dot">.</span></span>
+            </Link>
+          </div>
+          <div className="auth-main-inner">
+            <Link to="/" className="auth-back"><ArrowLeft size={16}/> Back to home</Link>
+            <div className="auth-form-surface"><Outlet /></div>
+            <p className="auth-footer-note">Learn a little every day. <ArrowUpRight size={14}/></p>
+          </div>
+        </main>
       </div>
     </div>
   );

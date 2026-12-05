@@ -62,7 +62,7 @@ CREATE TRIGGER user_settings_updated_at
 
 -- Auto-create default settings on user creation
 CREATE OR REPLACE FUNCTION handle_new_user_settings()
-RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER AS $$
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   INSERT INTO user_settings (user_id)
   VALUES (NEW.id)
@@ -114,7 +114,7 @@ CREATE POLICY "settings_update_own"
 -- Used across RLS policies and backend checks.
 
 CREATE OR REPLACE FUNCTION is_blocked(user_a UUID, user_b UUID)
-RETURNS BOOLEAN LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+RETURNS BOOLEAN LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   RETURN EXISTS (
     SELECT 1 FROM social_relationships

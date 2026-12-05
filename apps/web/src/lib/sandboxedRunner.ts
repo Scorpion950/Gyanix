@@ -46,38 +46,63 @@ export async function executeJavaScript(
         console.error = console.log;
 
         try {
-          // Evaluate user definition in local scope
-          const userFn = new Function('console', code + '; if (typeof twoSum !== "undefined") return twoSum; if (typeof isValid !== "undefined") return isValid; if (typeof TokenBucket !== "undefined") return TokenBucket; return null;')(console);
-
           const results = [];
           for (let i = 0; i < testCases.length; i++) {
             const tc = testCases[i];
             try {
               let actualResult;
-              if (userFn && typeof userFn === 'function') {
-                // Parse arguments if JSON array
-                let args = [];
-                try {
-                  const parsed = JSON.parse(tc.input);
-                  args = Array.isArray(parsed) ? parsed : [parsed];
-                } catch {
-                  args = [tc.input];
+
+              // 1. First attempt: If tc.input is an executable expression (e.g., "twoSum([2,7,11,15], 9)")
+              try {
+                const evaluator = new Function('console', code + '; return (' + tc.input + ');');
+                actualResult = evaluator(console);
+              } catch (evalErr) {
+                // 2. Second attempt: User definition function call with parsed arguments
+                const userFn = new Function('console', code + '; if (typeof twoSum !== "undefined") return twoSum; if (typeof isValid !== "undefined") return isValid; if (typeof TokenBucket !== "undefined") return TokenBucket; if (typeof isAnagram !== "undefined") return isAnagram; return null;')(console);
+                if (userFn && typeof userFn === 'function') {
+                  let args = [];
+                  try {
+                    const parsed = JSON.parse(tc.input);
+                    args = Array.isArray(parsed) ? parsed : [parsed];
+                  } catch {
+                    // Try parsing arguments wrapped in array: e.g. "[2,7,11,15], 9" -> [[2,7,11,15], 9]
+                    try {
+                      args = JSON.parse('[' + tc.input + ']');
+                    } catch {
+                      args = [tc.input];
+                    }
+                  }
+                  actualResult = userFn(...args);
+                } else {
+                  throw evalErr;
                 }
-                actualResult = userFn(...args);
-              } else {
-                actualResult = 'Function evaluated';
               }
 
               const actualStr = JSON.stringify(actualResult);
-              let expectedNorm = tc.expected.trim();
+              let expectedNorm = (tc.expected || '').trim();
               let actualNorm = (actualStr || '').trim();
 
-              const passed = actualNorm === expectedNorm || (typeof actualResult === 'boolean' && String(actualResult) === expectedNorm);
+              // Check JSON equality ignoring whitespace or array order if applicable
+              let passed = false;
+              if (actualNorm === expectedNorm) {
+                passed = true;
+              } else {
+                try {
+                  const pActual = JSON.parse(actualNorm);
+                  const pExpected = JSON.parse(expectedNorm);
+                  passed = JSON.stringify(pActual) === JSON.stringify(pExpected);
+                  if (!passed && Array.isArray(pActual) && Array.isArray(pExpected)) {
+                    passed = JSON.stringify(pActual.slice().sort()) === JSON.stringify(pExpected.slice().sort());
+                  }
+                } catch {
+                  passed = String(actualResult) === expectedNorm;
+                }
+              }
 
               results.push({
                 input: tc.input,
                 expected: tc.expected,
-                actual: actualStr,
+                actual: actualStr !== undefined ? actualStr : String(actualResult),
                 passed,
               });
             } catch (tcErr) {

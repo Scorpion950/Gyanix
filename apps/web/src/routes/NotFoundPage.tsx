@@ -1,7 +1,10 @@
 import { Link } from 'react-router-dom';
 import { GyanixLogoMark } from '@/assets/Logo.tsx';
+import { useAuthStore } from '@/stores/authStore.ts';
 
 export function NotFoundPage() {
+  const session = useAuthStore((state) => state.session);
+
   return (
     <div className="min-h-screen flex flex-col items-center justify-center bg-background p-6 text-center">
       <GyanixLogoMark size={56} className="mb-6 opacity-80" />
@@ -10,10 +13,10 @@ export function NotFoundPage() {
         The page you're looking for doesn't exist or has moved. Let's get you back on track.
       </p>
       <Link
-        to="/dashboard"
+        to={session ? '/dashboard' : '/'}
         className="h-10 px-5 rounded-control bg-primary text-primary-foreground text-sm font-medium flex items-center hover:bg-primary/90 transition-colors"
       >
-        Back to dashboard
+        {session ? 'Back to dashboard' : 'Back to home'}
       </Link>
     </div>
   );

@@ -11,6 +11,9 @@ import {
   ArrowRight,
   Loader2,
   Video,
+  KeyRound,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
 import { Input } from '@/components/ui/Input.tsx';
@@ -28,6 +31,8 @@ interface StudyRoom {
   max_participants: number;
   participantCount: number;
   is_private: boolean;
+  join_code?: string;
+  access_code?: string | null;
   host?: {
     username: string;
     display_name: string;
@@ -41,7 +46,7 @@ export function StudyRoomsListPage() {
   const [rooms, setRooms] = useState<StudyRoom[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Modal
+  // Modal create
   const [showModal, setShowModal] = useState(false);
   const [name, setName] = useState('');
   const [topic, setTopic] = useState('');
@@ -49,6 +54,12 @@ export function StudyRoomsListPage() {
   const [isPrivate, setIsPrivate] = useState(false);
   const [accessCode, setAccessCode] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+
+  // Modal join with code
+  const [showJoinModal, setShowJoinModal] = useState(false);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [joinPinInput, setJoinPinInput] = useState('');
+  const [isJoining, setIsJoining] = useState(false);
 
   useEffect(() => {
     loadRooms();
@@ -86,13 +97,15 @@ export function StudyRoomsListPage() {
           currentVideoUrl: videoUrl.trim() || undefined,
           isPrivate,
           accessCode: isPrivate ? accessCode.trim() : undefined,
+          pin: isPrivate ? accessCode.trim() : undefined,
           maxParticipants: 6,
         }),
       });
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to create room');
+        const msg = data.error?.message || (typeof data.error === 'string' ? data.error : 'Failed to create room');
+        throw new Error(msg);
       }
 
       toast.success('Room created!');
@@ -101,6 +114,40 @@ export function StudyRoomsListPage() {
       toast.error(err.message || 'Error creating room');
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  const handleJoinWithCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!joinCodeInput.trim()) return;
+
+    setIsJoining(true);
+    try {
+      const res = await fetch('/api/rooms/join-by-code', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token}`,
+        },
+        body: JSON.stringify({
+          code: joinCodeInput.trim(),
+          pin: joinPinInput.trim() || undefined,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        const msg = data.error?.message || (typeof data.error === 'string' ? data.error : 'Failed to join room');
+        throw new Error(msg);
+      }
+
+      toast.success('Joined study room!');
+      setShowJoinModal(false);
+      navigate(`/rooms/${data.data.id}`);
+    } catch (err: any) {
+      toast.error(err.message || 'Error joining study room');
+    } finally {
+      setIsJoining(false);
     }
   };
 
@@ -121,13 +168,27 @@ export function StudyRoomsListPage() {
           </p>
         </div>
 
-        <Button
-          onClick={() => setShowModal(true)}
-          className="bg-primary text-white text-xs shadow-xs"
-        >
-          <Plus className="w-4 h-4 mr-1.5" />
-          Create Study Room
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setJoinCodeInput('');
+              setJoinPinInput('');
+              setShowJoinModal(true);
+            }}
+            className="text-xs"
+          >
+            <KeyRound className="w-3.5 h-3.5 mr-1.5" />
+            Join with Code
+          </Button>
+          <Button
+            onClick={() => setShowModal(true)}
+            className="bg-primary text-white text-xs shadow-xs"
+          >
+            <Plus className="w-4 h-4 mr-1.5" />
+            Create Study Room
+          </Button>
+        </div>
       </div>
 
       {/* Rooms Grid */}
@@ -181,19 +242,103 @@ export function StudyRoomsListPage() {
                   />
                   <span>Host: {room.host?.display_name || 'Learner'}</span>
                 </div>
+
+                {/* Join Code Badge with Copy */}
+                <div className="flex items-center justify-between text-2xs font-mono text-text-muted bg-surface-subtle px-2 py-1.5 rounded-lg border border-border">
+                  <span>Code: <strong className="text-text font-bold">{room.join_code || `GYN-${room.id.slice(0, 4).toUpperCase()}`}</strong></span>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigator.clipboard.writeText(room.join_code || `GYN-${room.id.slice(0, 4).toUpperCase()}`);
+                      toast.success('Room code copied to clipboard!');
+                    }}
+                    className="hover:text-primary transition-colors flex items-center gap-1 font-sans text-2xs font-semibold"
+                    title="Copy Join Code"
+                  >
+                    <Copy size={11} /> Copy
+                  </button>
+                </div>
               </div>
 
               <Button
                 size="sm"
-                onClick={() => navigate(`/rooms/${room.id}`)}
+                onClick={() => {
+                  if (room.is_private) {
+                    setJoinCodeInput(room.join_code || room.id);
+                    setJoinPinInput('');
+                    setShowJoinModal(true);
+                  } else {
+                    navigate(`/rooms/${room.id}`);
+                  }
+                }}
                 className="w-full text-xs bg-primary text-white"
               >
-                Join Room <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
+                {room.is_private ? 'Join Private Room (Requires PIN)' : 'Join Room'} <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
               </Button>
             </div>
           ))}
         </div>
       )}
+
+      {/* Modal: Join with Code */}
+      <Modal isOpen={showJoinModal} onClose={() => setShowJoinModal(false)}>
+        <div className="w-full max-w-sm p-6 rounded-2xl border border-border bg-surface-raised space-y-4 shadow-xl">
+          <div className="flex items-center justify-between border-b border-border pb-3">
+            <h3 className="text-base font-bold text-text flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-primary" /> Join Study Room
+            </h3>
+            <button
+              onClick={() => setShowJoinModal(false)}
+              className="text-text-muted hover:text-text cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+
+          <form onSubmit={handleJoinWithCode} className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-text-secondary">Room Code *</label>
+              <Input
+                placeholder="e.g. GYN-ABCD"
+                value={joinCodeInput}
+                onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                required
+                autoFocus
+              />
+              <p className="text-[11px] text-text-muted">Enter the 6-character room code from your peer.</p>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-text-secondary">Room PIN (If Private Room)</label>
+              <Input
+                type="password"
+                placeholder="Enter PIN set by room creator"
+                value={joinPinInput}
+                onChange={(e) => setJoinPinInput(e.target.value)}
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowJoinModal(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isJoining || !joinCodeInput.trim()}
+                className="bg-primary text-white"
+              >
+                {isJoining ? 'Joining...' : 'Enter Room'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      </Modal>
 
       {/* Modal: Create Room */}
       <Modal isOpen={showModal} onClose={() => setShowModal(false)}>

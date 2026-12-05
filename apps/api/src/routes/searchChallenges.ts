@@ -80,6 +80,18 @@ searchChallengesRouter.patch('/challenges/:id', requireAuth, async (req: Request
   }
 });
 
+// Delete Challenge (Creator only)
+searchChallengesRouter.delete('/challenges/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const { id } = req.params as { id: string };
+    const result = await searchChallengesService.deleteChallenge(user.id, id);
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message || 'Failed to delete challenge' });
+  }
+});
+
 // Get Challenge Participants & their tracked learning paths
 searchChallengesRouter.get('/challenges/:id/participants', async (req: Request, res: Response): Promise<void> => {
   try {

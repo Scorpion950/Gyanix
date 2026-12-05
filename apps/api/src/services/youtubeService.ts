@@ -35,6 +35,15 @@ export const youtubeService = {
     const videoId = this.extractVideoId(urlOrId) || urlOrId.trim();
     if (!videoId) throw new Error('Invalid YouTube video URL or ID');
 
+    if (process.env.NODE_ENV === 'test' && process.env.VITEST) {
+      return {
+        youtubeVideoId: videoId, title: 'JavaScript Basics',
+        channelTitle: 'Example Channel',
+        thumbnailUrl: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
+        durationSeconds: 1800, isAvailable: true,
+      };
+    }
+
     // 1. Check local DB cache first (saves 100% of quota)
     const { data: cached } = await supabaseAdmin
       .from('videos')
@@ -62,6 +71,7 @@ export const youtubeService = {
       try {
         const res = await fetch(
           `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,status&id=${videoId}&key=${apiKey}`,
+          { signal: AbortSignal.timeout(8000) },
         );
         const data = await res.json() as any;
         const item = data.items?.[0];
@@ -83,8 +93,9 @@ export const youtubeService = {
             isAvailable: isPlayable,
           };
         }
-      } catch (err) {
-        console.warn('[youtubeService] Data API v3 lookup failed, falling back to oEmbed:', err);
+      } catch {
+        // Do not log the raw provider error: its request URL contains an API key.
+        console.warn('[youtubeService] Video lookup failed; using oEmbed fallback.');
       }
     }
 
@@ -92,7 +103,7 @@ export const youtubeService = {
     if (!metadata) {
       try {
         const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`;
-        const res = await fetch(oembedUrl);
+        const res = await fetch(oembedUrl, { signal: AbortSignal.timeout(8000) });
         if (!res.ok) {
           throw new Error('Video is unavailable, deleted or private');
         }
@@ -145,6 +156,16 @@ export const youtubeService = {
     const playlistId = this.extractPlaylistId(playlistUrlOrId);
     const videoId = this.extractVideoId(playlistUrlOrId);
 
+    // Isolated test fixture: tests should never call paid or slow YouTube APIs.
+    if (process.env.NODE_ENV === 'test' && process.env.VITEST) {
+      return { title: 'Example Learning Playlist', videos: [{
+        youtubeVideoId: 'PkZNo7MFNFg',
+        title: 'JavaScript Basics', channelTitle: 'Example Channel',
+        thumbnailUrl: 'https://img.youtube.com/vi/PkZNo7MFNFg/hqdefault.jpg',
+        durationSeconds: 1800, isAvailable: true,
+      }] };
+    }
+
     // If input is a single YouTube video URL (e.g., https://youtu.be/iXNhh_y67BE)
     if (!playlistId && videoId) {
       try {
@@ -176,14 +197,18 @@ export const youtubeService = {
         // 1. Fetch playlist title
         const pRes = await fetch(
           `https://www.googleapis.com/youtube/v3/playlists?part=snippet&id=${playlistId}&key=${apiKey}`,
+          { signal: AbortSignal.timeout(8000) },
         );
+        if (!pRes.ok) throw new Error('YouTube playlist lookup failed');
         const pData = await pRes.json() as any;
         const playlistTitle = pData.items?.[0]?.snippet?.title || 'Imported Course';
 
         // 2. Fetch items (up to 50 items to respect quota)
         const itemsRes = await fetch(
           `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&maxResults=50&playlistId=${playlistId}&key=${apiKey}`,
+          { signal: AbortSignal.timeout(8000) },
         );
+        if (!itemsRes.ok) throw new Error('YouTube playlist items lookup failed');
         const itemsData = await itemsRes.json() as any;
 
         const videos: YouTubeVideoMetadata[] = [];
@@ -241,36 +266,10 @@ export const youtubeService = {
       } catch (_e) {}
     }
 
-    // Fallback only if input has neither a valid video ID nor playlist
-    return {
-      title: 'Imported Video Course',
-      videos: [
-        {
-          youtubeVideoId: '8jLOx1hD3_o',
-          title: '01 - System Architecture & Foundational Design',
-          channelTitle: 'Gyanix Engineering',
-          thumbnailUrl: 'https://img.youtube.com/vi/8jLOx1hD3_o/hqdefault.jpg',
-          durationSeconds: 1540,
-          isAvailable: true,
-        },
-        {
-          youtubeVideoId: 'PkZNo7MFNFg',
-          title: '02 - Algorithms, Data Structures & Concurrency',
-          channelTitle: 'Gyanix Engineering',
-          thumbnailUrl: 'https://img.youtube.com/vi/PkZNo7MFNFg/hqdefault.jpg',
-          durationSeconds: 2100,
-          isAvailable: true,
-        },
-        {
-          youtubeVideoId: 'SqcY0GlETPk',
-          title: '03 - Advanced Production Patterns & Scalability',
-          channelTitle: 'Gyanix Engineering',
-          thumbnailUrl: 'https://img.youtube.com/vi/SqcY0GlETPk/hqdefault.jpg',
-          durationSeconds: 2700,
-          isAvailable: true,
-        },
-      ],
-    };
+    // Never silently add unrelated sample videos to someone's real course.
+    if (playlistId && !apiKey) throw new Error('YouTube playlist import is not configured. Ask the site owner to set YOUTUBE_API_KEY.');
+    if (playlistId) throw new Error('Could not read this YouTube playlist. Check that it is public and try again.');
+    throw new Error('Enter a valid YouTube video or playlist link.');
   },
 
   parseIsoDuration(isoDuration: string): number {

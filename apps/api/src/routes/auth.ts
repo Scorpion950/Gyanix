@@ -29,13 +29,30 @@ authRouter.get(
       let resolvedProfile = profile;
       if (!resolvedProfile) {
         const metadata = (user as any).user_metadata;
-        const rawUsername = metadata?.['username'] || user.email?.split('@')[0] || `user_${user.id.slice(0, 8)}`;
-        const cleanUsername = String(rawUsername).replace(/[^a-zA-Z0-9_]/g, '');
+        const rawUsername =
+          metadata?.['preferred_username'] ||
+          metadata?.['username'] ||
+          metadata?.['user_name'] ||
+          user.email?.split('@')[0] ||
+          `user_${user.id.slice(0, 8)}`;
+        let cleanUsername = String(rawUsername).replace(/[^a-zA-Z0-9_-]/g, '');
+        if (cleanUsername.length < 3) {
+          cleanUsername = `${cleanUsername || 'user'}_${user.id.slice(0, 6)}`;
+        }
+        cleanUsername = cleanUsername.slice(0, 30);
+        const rawDisplayName =
+          metadata?.['full_name'] ||
+          metadata?.['display_name'] ||
+          metadata?.['name'] ||
+          cleanUsername ||
+          user.email?.split('@')[0] ||
+          'Learner';
+        const cleanDisplayName = String(rawDisplayName).trim().slice(0, 60) || 'Learner';
         resolvedProfile = {
           id: user.id,
           auth_user_id: user.id,
           username: cleanUsername || 'developer',
-          display_name: metadata?.['full_name'] || metadata?.['name'] || cleanUsername || user.email?.split('@')[0] || 'Learner',
+          display_name: cleanDisplayName,
           bio: null,
           avatar_url: metadata?.['avatar_url'] || null,
           profession: null,

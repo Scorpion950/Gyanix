@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   Code2,
   Play,
@@ -12,14 +12,31 @@ import {
   AlertCircle,
   Eye,
   Loader2,
+  FolderOpen,
+  Trash2,
+  Edit2,
+  X,
+  FileCode,
+  Clock,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
+import { Modal } from '@/components/ui/Modal.tsx';
+import { Input } from '@/components/ui/Input.tsx';
+import { Badge } from '@/components/ui/Badge.tsx';
 import { CodeEditor } from '@/components/editor/CodeEditor.tsx';
 import { executeJavaScript } from '@/lib/sandboxedRunner.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { toast } from 'sonner';
 
 export type PlaygroundLanguage = 'javascript' | 'c' | 'cpp' | 'java' | 'python';
+
+export interface SavedSnippet {
+  id: string;
+  title: string;
+  language: PlaygroundLanguage;
+  code: string;
+  updatedAt: string;
+}
 
 export const PLAYGROUND_LANGUAGES: { id: PlaygroundLanguage; label: string; ext: string }[] = [
   { id: 'javascript', label: 'JavaScript (Node.js)', ext: 'js' },
@@ -156,6 +173,90 @@ export function CodePlaygroundPage() {
   const [isRunning, setIsRunning] = useState(false);
   const [executionTime, setExecutionTime] = useState<number | null>(null);
   const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle');
+
+  // Saved Snippets State
+  const [savedSnippets, setSavedSnippets] = useState<SavedSnippet[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem('gyanix_saved_snippets');
+        if (stored) return JSON.parse(stored);
+      } catch {}
+    }
+    return [];
+  });
+  const [activeSnippetId, setActiveSnippetId] = useState<string | null>(null);
+  const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [snippetTitle, setSnippetTitle] = useState('');
+
+  const persistSnippets = (snippets: SavedSnippet[]) => {
+    setSavedSnippets(snippets);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('gyanix_saved_snippets', JSON.stringify(snippets));
+      } catch {}
+    }
+  };
+
+  const handleOpenSaveModal = () => {
+    if (activeSnippetId) {
+      const active = savedSnippets.find((s) => s.id === activeSnippetId);
+      setSnippetTitle(active?.title || `${language.toUpperCase()} Snippet`);
+    } else {
+      setSnippetTitle(`${language.toUpperCase()} Solution ${new Date().toLocaleDateString()}`);
+    }
+    setIsSaveModalOpen(true);
+  };
+
+  const handleSaveSnippet = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!snippetTitle.trim()) {
+      toast.error('Please enter a title for your snippet');
+      return;
+    }
+
+    if (activeSnippetId) {
+      // Update existing
+      const updated = savedSnippets.map((s) =>
+        s.id === activeSnippetId
+          ? { ...s, title: snippetTitle.trim(), code, language, updatedAt: new Date().toISOString() }
+          : s
+      );
+      persistSnippets(updated);
+      toast.success('Snippet updated successfully!');
+    } else {
+      // Create new
+      const newSnippet: SavedSnippet = {
+        id: 'snip-' + Date.now(),
+        title: snippetTitle.trim(),
+        language,
+        code,
+        updatedAt: new Date().toISOString(),
+      };
+      persistSnippets([newSnippet, ...savedSnippets]);
+      setActiveSnippetId(newSnippet.id);
+      toast.success('Snippet saved to your library!');
+    }
+    setIsSaveModalOpen(false);
+  };
+
+  const handleLoadSnippet = (snip: SavedSnippet) => {
+    setActiveSnippetId(snip.id);
+    setLanguage(snip.language);
+    setCode(snip.code);
+    setIsDrawerOpen(false);
+    toast.success(`Loaded "${snip.title}"`);
+  };
+
+  const handleDeleteSnippet = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const filtered = savedSnippets.filter((s) => s.id !== id);
+    persistSnippets(filtered);
+    if (activeSnippetId === id) {
+      setActiveSnippetId(null);
+    }
+    toast.success('Snippet deleted');
+  };
 
   // Sync code changes to localStorage
   const handleCodeChange = (newCode: string) => {
@@ -295,6 +396,28 @@ export function CodePlaygroundPage() {
           <Button
             variant="outline"
             size="sm"
+            onClick={() => setIsDrawerOpen(true)}
+            title="Browse and edit saved code snippets"
+            className="text-xs text-text-secondary hover:text-text rounded-xl"
+          >
+            <FolderOpen className="w-3.5 h-3.5 mr-1.5" />
+            Saved ({savedSnippets.length})
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleOpenSaveModal}
+            title="Save snippet to your library"
+            className="text-xs text-primary hover:text-primary rounded-xl border-primary/30 bg-primary/5"
+          >
+            <Save className="w-3.5 h-3.5 mr-1.5" />
+            {activeSnippetId ? 'Update' : 'Save'}
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
             onClick={handleResetToTemplate}
             title="Reset to default code template"
             className="text-xs text-text-secondary hover:text-text rounded-xl"
@@ -381,6 +504,144 @@ export function CodePlaygroundPage() {
             </div>
         </div>
       </div>
+
+      {/* Save Snippet Modal */}
+      <Modal isOpen={isSaveModalOpen} onClose={() => setIsSaveModalOpen(false)}>
+        <div className="p-6 bg-surface border border-border rounded-2xl max-w-md w-full space-y-4">
+          <div className="flex items-center justify-between pb-2 border-b border-border">
+            <div className="flex items-center gap-2">
+              <Save className="w-4 h-4 text-primary" />
+              <h2 className="text-sm font-bold text-text">
+                {activeSnippetId ? 'Update Snippet' : 'Save Code Snippet'}
+              </h2>
+            </div>
+            <button
+              onClick={() => setIsSaveModalOpen(false)}
+              className="text-text-muted hover:text-text transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveSnippet} className="space-y-4">
+            <div>
+              <label className="text-xs font-semibold text-text-secondary block mb-1.5">
+                Snippet Title *
+              </label>
+              <Input
+                value={snippetTitle}
+                onChange={(e) => setSnippetTitle(e.target.value)}
+                placeholder="e.g. Optimized Two Sum, Binary Search, etc."
+                className="text-xs"
+                required
+                autoFocus
+              />
+            </div>
+
+            <div className="flex items-center justify-between p-3 rounded-xl bg-surface-subtle text-xs text-text-secondary">
+              <span>Language:</span>
+              <Badge variant="outline" className="font-mono text-2xs uppercase">
+                {language}
+              </Badge>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsSaveModalOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" className="bg-primary text-white">
+                <Save className="w-3.5 h-3.5 mr-1.5" />
+                {activeSnippetId ? 'Update' : 'Save to Library'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      </Modal>
+
+      {/* Saved Snippets Drawer / Modal */}
+      <Modal isOpen={isDrawerOpen} onClose={() => setIsDrawerOpen(false)}>
+        <div className="p-6 bg-surface border border-border rounded-2xl max-w-xl w-full space-y-4 max-h-[85vh] flex flex-col">
+          <div className="flex items-center justify-between pb-3 border-b border-border shrink-0">
+            <div className="flex items-center gap-2">
+              <FolderOpen className="w-4 h-4 text-primary" />
+              <h2 className="text-sm font-bold text-text">My Saved Code Snippets</h2>
+              <span className="text-2xs font-mono text-text-muted">({savedSnippets.length})</span>
+            </div>
+            <button
+              onClick={() => setIsDrawerOpen(false)}
+              className="text-text-muted hover:text-text transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+            {savedSnippets.length === 0 ? (
+              <div className="py-12 text-center text-text-muted space-y-2">
+                <FileCode className="w-10 h-10 mx-auto text-text-muted/50" />
+                <p className="text-xs">No saved snippets yet.</p>
+                <p className="text-2xs text-text-secondary">
+                  Write any code in the playground and click "Save" to build your personal library.
+                </p>
+              </div>
+            ) : (
+              savedSnippets.map((snip) => (
+                <div
+                  key={snip.id}
+                  onClick={() => handleLoadSnippet(snip)}
+                  className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between group ${
+                    activeSnippetId === snip.id
+                      ? 'border-primary/50 bg-primary/5'
+                      : 'border-border bg-surface-subtle hover:border-primary/30'
+                  }`}
+                >
+                  <div className="space-y-1 min-w-0 pr-3">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-text truncate group-hover:text-primary transition-colors">
+                        {snip.title}
+                      </span>
+                      <Badge variant="outline" className="text-[10px] font-mono uppercase shrink-0">
+                        {snip.language}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-2 text-2xs text-text-muted font-mono">
+                      <Clock className="w-3 h-3" />
+                      <span>{new Date(snip.updatedAt).toLocaleDateString()}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-2xs h-7 px-2"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleLoadSnippet(snip);
+                      }}
+                    >
+                      <Edit2 className="w-3 h-3 mr-1" />
+                      Load & Edit
+                    </Button>
+                    <button
+                      onClick={(e) => handleDeleteSnippet(snip.id, e)}
+                      className="p-1.5 rounded-lg text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
+                      title="Delete snippet"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

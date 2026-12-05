@@ -12,6 +12,7 @@ import {
   Edit2,
   Users,
   Compass,
+  Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
 import { Input } from '@/components/ui/Input.tsx';
@@ -156,6 +157,24 @@ export function ChallengesPage() {
       toast.error(err.message || 'Error saving challenge');
     } finally {
       setIsSubmittingForm(false);
+    }
+  };
+
+  const handleDeleteChallenge = async (ch: Challenge) => {
+    if (!window.confirm(`Are you sure you want to delete challenge "${ch.title}"?`)) return;
+    try {
+      const res = await fetch(`/api/challenges/${ch.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to delete challenge');
+      }
+      toast.success('Challenge deleted successfully');
+      setChallenges((prev) => prev.filter((c) => c.id !== ch.id));
+    } catch (err: any) {
+      toast.error(err.message || 'Error deleting challenge');
     }
   };
 
@@ -319,13 +338,22 @@ export function ChallengesPage() {
                         {ch.category}
                       </Badge>
                       {(ch.isCreator || (ch.creator_id && ch.creator_id === session?.user?.id)) && (
-                        <button
-                          onClick={() => handleOpenEdit(ch)}
-                          className="p-1 rounded text-text-muted hover:text-text-default hover:bg-surface-subtle transition-colors cursor-pointer"
-                          title="Edit Challenge (Creator only)"
-                        >
-                          <Edit2 size={13} />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => handleOpenEdit(ch)}
+                            className="p-1 rounded text-text-muted hover:text-text-default hover:bg-surface-subtle transition-colors cursor-pointer"
+                            title="Edit Challenge (Creator only)"
+                          >
+                            <Edit2 size={13} />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteChallenge(ch)}
+                            className="p-1 rounded text-text-muted hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
+                            title="Delete Challenge (Creator only)"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>

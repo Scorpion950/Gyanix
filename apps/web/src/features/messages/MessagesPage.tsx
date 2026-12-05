@@ -89,39 +89,66 @@ export function MessagesPage() {
 
   const loadConversations = async () => {
     setLoadingConvs(true);
+    let loaded: Conversation[] = [];
     try {
       const res = await fetch('/api/messages/conversations', {
         headers: { Authorization: `Bearer ${session?.access_token}` },
       });
       const data = await res.json();
       if (data.success && data.data) {
-        setConversations(data.data);
-        if (data.data.length > 0 && !activeConvId) {
-          setActiveConvId(data.data[0].id);
-        }
+        loaded = data.data;
       }
     } catch {
-      toast.error('Failed to load conversations');
-    } finally {
-      setLoadingConvs(false);
+      // Non-blocking
     }
+
+    // Merge with study room global and private DM conversations
+    try {
+      const localConvs: Conversation[] = JSON.parse(localStorage.getItem('gyanix_room_conversations') || '[]');
+      for (const lc of localConvs) {
+        if (!loaded.some((c) => c.id === lc.id)) {
+          loaded.unshift(lc);
+        }
+      }
+    } catch {}
+
+    setConversations(loaded);
+    const firstConv = loaded[0];
+    if (firstConv && !activeConvId) {
+      setActiveConvId(firstConv.id);
+    }
+    setLoadingConvs(false);
   };
 
   const loadMessages = async (convId: string) => {
     setLoadingMessages(true);
+    let msgs: Message[] = [];
     try {
       const res = await fetch(`/api/messages/conversations/${convId}/messages`, {
         headers: { Authorization: `Bearer ${session?.access_token}` },
       });
       const data = await res.json();
       if (data.success && data.data) {
-        setMessages(data.data);
+        msgs = data.data;
       }
-    } catch {
-      toast.error('Failed to load messages');
-    } finally {
-      setLoadingMessages(false);
-    }
+    } catch {}
+
+    // Check localStorage room messages
+    try {
+      const localMsgs: Message[] = JSON.parse(localStorage.getItem(`gyanix_conv_msgs_${convId}`) || '[]');
+      if (localMsgs.length > 0) {
+        const combined = [...msgs];
+        for (const lm of localMsgs) {
+          if (!combined.some((m) => m.id === lm.id)) {
+            combined.push(lm);
+          }
+        }
+        msgs = combined;
+      }
+    } catch {}
+
+    setMessages(msgs);
+    setLoadingMessages(false);
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -129,10 +156,42 @@ export function MessagesPage() {
     if (!activeConvId || !content.trim()) return;
 
     setIsSending(true);
-    try {
-      const timestampSeconds =
-        timestampMinutes !== '' ? Number(timestampMinutes) * 60 : undefined;
+    const timestampSeconds =
+      timestampMinutes !== '' ? Number(timestampMinutes) * 60 : undefined;
 
+    const localNewMsg: Message = {
+      id: 'msg-' + Date.now(),
+      conversation_id: activeConvId,
+      sender_id: session?.user?.id || 'me',
+      content: content.trim(),
+      code_snippet: codeSnippet.trim() ? codeSnippet.trim() : null,
+      timestamp_seconds: timestampSeconds !== undefined ? timestampSeconds : null,
+      is_pinned: false,
+      created_at: new Date().toISOString(),
+      sender: {
+        id: session?.user?.id || 'me',
+        username: session?.user?.email?.split('@')[0] || 'me',
+        display_name: 'You',
+      },
+    };
+
+    if (activeConvId.startsWith('room-')) {
+      try {
+        const stored = JSON.parse(localStorage.getItem(`gyanix_conv_msgs_${activeConvId}`) || '[]');
+        stored.push(localNewMsg);
+        localStorage.setItem(`gyanix_conv_msgs_${activeConvId}`, JSON.stringify(stored));
+      } catch {}
+
+      setMessages((prev) => [...prev, localNewMsg]);
+      setContent('');
+      setCodeSnippet('');
+      setTimestampMinutes('');
+      setShowCode(false);
+      setIsSending(false);
+      return;
+    }
+
+    try {
       const res = await fetch('/api/messages/send', {
         method: 'POST',
         headers: {

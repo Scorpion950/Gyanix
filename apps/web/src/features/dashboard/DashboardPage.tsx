@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -161,40 +161,130 @@ export function DashboardPage() {
     day: 'numeric',
   });
 
+  // Active continue lecture from localStorage or API
+  const localRecentRaw = typeof window !== 'undefined' ? localStorage.getItem('gyanix_recent_lecture') : null;
+  const localRecent: RecentLecture | null = localRecentRaw ? JSON.parse(localRecentRaw) : null;
+  const activeContinueLecture: RecentLecture | null =
+    localRecent && (localRecent as any).status === 'watching'
+      ? localRecent
+      : continueLecture &&
+        (continueLecture as any).status !== 'completed' &&
+        (continueLecture as any).status !== 'skipped' &&
+        (continueLecture as any).status !== 'dropped'
+      ? continueLecture
+      : null;
+
+  // Onboarding settings & local telemetry
+  const localOnboarding =
+    typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('gyanix_onboarding_data') || '{}') : {};
+  const localWatchMinutes =
+    typeof window !== 'undefined'
+      ? Math.floor(parseInt(localStorage.getItem('gyanix_watch_seconds_today') || '0', 10) / 60)
+      : 0;
+  const solvedProblems: string[] =
+    typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('gyanix_solved_problems') || '[]') : [];
+  const assessmentsHistory: any[] =
+    typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('gyanix_assessments_history') || '[]') : [];
+  const latestAssessment =
+    typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('gyanix_latest_assessment') || 'null') : null;
+  const savedSnippets: any[] =
+    typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('gyanix_saved_snippets') || '[]') : [];
+
+  let localCompletedLecturesCount = 0;
+  if (typeof window !== 'undefined') {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('gyanix_progress_')) {
+        try {
+          const map = JSON.parse(localStorage.getItem(key) || '{}');
+          for (const itemKey in map) {
+            if (map[itemKey]?.status === 'completed') {
+              localCompletedLecturesCount++;
+            }
+          }
+        } catch {}
+      }
+    }
+  }
+
   // Safe stat fallbacks
-  const todayMinutes = stats?.todayMinutes ?? 0;
-  const dailyGoalMinutes = stats?.dailyGoalMinutes || 60;
-  const streakDays = stats?.streakDays ?? 0;
-  const streakBest = stats?.streakBest ?? 0;
-  const lecturesThisWeek = stats?.lecturesThisWeek ?? 0;
-  const weekProgress = stats?.weekProgress || [0, 0, 0, 0, 0, 0, 0];
+  const dailyGoalMinutes = localOnboarding.dailyGoalMinutes || stats?.dailyGoalMinutes || 60;
+  const todayMinutes = Math.max(stats?.todayMinutes ?? 0, localWatchMinutes);
+  const lecturesThisWeek = Math.max(stats?.lecturesThisWeek ?? 0, localCompletedLecturesCount);
+  const hasActivity = todayMinutes > 0 || lecturesThisWeek > 0 || solvedProblems.length > 0 || assessmentsHistory.length > 0;
+  const streakDays = Math.max(stats?.streakDays ?? 0, hasActivity ? 1 : 0);
+  const streakBest = Math.max(stats?.streakBest ?? 0, streakDays);
+  const weekProgress = stats?.weekProgress || [0, 0, 0, 0, 0, 0, todayMinutes > 0 ? todayMinutes : 0];
   const isStatsEmpty = todayMinutes === 0 && streakDays === 0 && lecturesThisWeek === 0;
 
-  // Competence metrics: calculate or 0
-  const learningProgress = paths.length > 0
-    ? Math.round(
-        paths.reduce((acc, p) => acc + (p.progressPercent || 0), 0) / paths.length
-      )
-    : 0;
-  const knowledgeProgress = 0; // Populates as quizzes/diagnostic assessments are taken
-  const practicalProgress = 0; // Populates as problems/code playground challenges are completed
+  // Enriched paths with local progress tracking
+  const enrichedPaths = useMemo(() => {
+    return paths.map((path) => {
+      let completed = path.completedLectures || 0;
+      let total = path.totalLectures || 0;
+      if (typeof window !== 'undefined') {
+        try {
+          const local = JSON.parse(localStorage.getItem(`gyanix_progress_${path.id}`) || '{}');
+          const keys = Object.keys(local);
+          if (keys.length > 0) {
+            const compCount = keys.filter((k) => local[k]?.status === 'completed').length;
+            if (compCount > completed) {
+              completed = compCount;
+            }
+          }
+        } catch {}
+      }
+      const percent = total > 0 ? Math.round((completed / total) * 100) : (path.progressPercent || 0);
+      return {
+        ...path,
+        completedLectures: completed,
+        progressPercent: percent,
+      };
+    });
+  }, [paths]);
+
+  // Competence metrics: calculate dynamically across all 3 dimensions
+  let computedLearningProgress =
+    enrichedPaths.length > 0
+      ? Math.round(enrichedPaths.reduce((acc, p) => acc + (p.progressPercent || 0), 0) / enrichedPaths.length)
+      : 0;
+  if (computedLearningProgress === 0 && localCompletedLecturesCount > 0) {
+    computedLearningProgress = Math.min(100, localCompletedLecturesCount * 25);
+  }
+  const learningProgress = computedLearningProgress;
+
+  let computedKnowledge = 0;
+  if (assessmentsHistory.length > 0) {
+    const avg =
+      assessmentsHistory.reduce((acc, a) => acc + (a.scorePercentage || a.score || 0), 0) /
+      assessmentsHistory.length;
+    computedKnowledge = Math.round(avg);
+  } else if (latestAssessment) {
+    computedKnowledge = Math.round(latestAssessment.scorePercentage || latestAssessment.score || 0);
+  }
+  const knowledgeProgress = computedKnowledge;
+
+  const practicalCount = solvedProblems.length + savedSnippets.length;
+  const practicalProgress = Math.min(100, Math.round(practicalCount * 33.3));
+
   const isCompetenceEmpty = learningProgress === 0 && knowledgeProgress === 0 && practicalProgress === 0;
 
   return (
     <div className="space-y-8 pb-12">
       {/* 1. Greeting & Date */}
-      <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
+      <div className="dashboard-welcome flex flex-col sm:flex-row sm:items-end sm:justify-between gap-5">
         <div>
+          <span className="dashboard-kicker"><Sparkles size={14} /> YOUR LEARNING SPACE</span>
           <h1 className="text-2xl md:text-3xl font-heading font-bold text-text-default">
-            Good day, {firstName}
+            Make today count, {firstName}.
           </h1>
           <p className="text-xs md:text-sm text-text-secondary mt-1">
-            {todayDate} · Ready to continue your learning journey?
+            {todayDate} · Pick up something good, one step at a time.
           </p>
         </div>
 
         {/* Quick action buttons */}
-        <div className="flex items-center gap-2 mt-2 sm:mt-0">
+        <div className="dashboard-actions flex items-center gap-2 mt-2 sm:mt-0">
           <Button
             variant="outline"
             size="sm"
@@ -287,36 +377,36 @@ export function DashboardPage() {
           </h2>
         </div>
 
-        {continueLecture ? (
+        {activeContinueLecture ? (
           /* Populated State: Active in-progress lecture */
           <Card className="border border-border bg-surface overflow-hidden card-interactive p-0">
             <div className="flex flex-col lg:flex-row">
               <div className="relative lg:w-72 h-44 sm:h-52 lg:h-auto bg-surface-subtle flex-shrink-0 overflow-hidden">
                 <img
-                  src={continueLecture.thumbnail}
-                  alt={continueLecture.title}
+                  src={activeContinueLecture.thumbnail}
+                  alt={activeContinueLecture.title}
                   className="w-full h-full object-cover"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
                 <span className="absolute bottom-3 left-3 timestamp-chip bg-black/75 text-white border-0">
-                  {continueLecture.timestamp} / {continueLecture.totalDuration}
+                  {activeContinueLecture.timestamp} / {activeContinueLecture.totalDuration}
                 </span>
               </div>
 
               <div className="p-5 md:p-6 flex-1 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center gap-1.5 text-2xs text-text-muted mb-2 font-mono">
-                    <span className="truncate max-w-xs">{continueLecture.pathTitle}</span>
+                    <span className="truncate max-w-xs">{activeContinueLecture.pathTitle}</span>
                     <ChevronRight size={12} />
-                    <span className="truncate max-w-xs">{continueLecture.folderTitle}</span>
+                    <span className="truncate max-w-xs">{activeContinueLecture.folderTitle}</span>
                   </div>
 
                   <h3 className="text-base md:text-lg font-heading font-bold text-text-default leading-snug">
-                    {continueLecture.title}
+                    {activeContinueLecture.title}
                   </h3>
 
                   <p className="text-xs text-text-secondary mt-1">
-                    About {continueLecture.timeLeftMinutes} minutes remaining in this lecture.
+                    About {activeContinueLecture.timeLeftMinutes} minutes remaining in this lecture.
                   </p>
                 </div>
 
@@ -324,12 +414,12 @@ export function DashboardPage() {
                   <div>
                     <div className="flex justify-between text-2xs font-mono text-text-muted mb-1">
                       <span>PROGRESS</span>
-                      <span>{continueLecture.progressPercent}%</span>
+                      <span>{activeContinueLecture.progressPercent}%</span>
                     </div>
                     <div className="h-1.5 bg-surface-subtle rounded-full overflow-hidden">
                       <div
                         className="h-full bg-primary rounded-full transition-all duration-default"
-                        style={{ width: `${continueLecture.progressPercent}%` }}
+                        style={{ width: `${activeContinueLecture.progressPercent}%` }}
                       />
                     </div>
                   </div>
@@ -339,9 +429,9 @@ export function DashboardPage() {
                       variant="default"
                       size="md"
                       leftIcon={<Play size={16} fill="currentColor" />}
-                      onClick={() => navigate(`/learning/player/${continueLecture.itemId}`)}
+                      onClick={() => navigate(`/learning/player/${activeContinueLecture.itemId}`)}
                     >
-                      Resume at {continueLecture.timestamp}
+                      Resume at {activeContinueLecture.timestamp}
                     </Button>
                     <span className="text-2xs text-text-muted font-mono hidden sm:inline-block">
                       Auto-saved position
@@ -601,10 +691,10 @@ export function DashboardPage() {
           </Link>
         </div>
 
-        {paths.length > 0 ? (
+        {enrichedPaths.length > 0 ? (
           /* Populated State: User's actual paths */
           <div className="flex gap-4 overflow-x-auto pb-4 snap-x scrollbar-thin">
-            {paths.map((path) => (
+            {enrichedPaths.map((path) => (
               <Card
                 key={path.id}
                 className="w-72 sm:w-80 flex-shrink-0 snap-start border border-border bg-surface overflow-hidden card-interactive p-0"

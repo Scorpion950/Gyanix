@@ -433,6 +433,9 @@ export const communityFeedService = {
       created_at: new Date().toISOString(),
     };
 
+    inMemoryMemberships.add(`${userId}:${newComm.id}`);
+    inMemoryCommunities.unshift(newComm);
+
     try {
       const { data, error } = await supabaseAdmin
         .from('communities')
@@ -441,14 +444,59 @@ export const communityFeedService = {
         .single();
 
       if (!error && data) {
-        inMemoryCommunities.unshift(data);
-        return data;
+        inMemoryMemberships.add(`${userId}:${data.id}`);
+        await supabaseAdmin.from('community_members').insert({
+          community_id: data.id,
+          user_id: userId,
+          role: 'admin',
+        });
+        return { ...data, isMember: true, isCreator: true };
       }
     } catch (_err) {}
 
-    inMemoryCommunities.unshift(newComm);
-    inMemoryMemberships.add(`${userId}:${newComm.id}`);
-    return newComm;
+    return { ...newComm, isMember: true, isCreator: true };
+  },
+
+  async deletePost(userId: string, postId: string) {
+    const postIdx = inMemoryPosts.findIndex((p) => p.id === postId);
+    if (postIdx !== -1) {
+      const p = inMemoryPosts[postIdx];
+      if (p.author_id && p.author_id !== userId) {
+        throw new Error('Unauthorized: You can only delete your own posts');
+      }
+      inMemoryPosts.splice(postIdx, 1);
+    }
+    delete inMemoryComments[postId];
+
+    try {
+      await supabaseAdmin.from('post_comments').delete().eq('post_id', postId);
+      await supabaseAdmin.from('post_likes').delete().eq('post_id', postId);
+      await supabaseAdmin.from('posts').delete().eq('id', postId).eq('author_id', userId);
+    } catch (_err) {}
+
+    return { deleted: true };
+  },
+
+  async deleteComment(userId: string, commentId: string) {
+    for (const postId in inMemoryComments) {
+      const arr = inMemoryComments[postId] || [];
+      const idx = arr.findIndex((c) => c.id === commentId);
+      if (idx !== -1) {
+        if (arr[idx].author_id && arr[idx].author_id !== userId) {
+          throw new Error('Unauthorized: You can only delete your own comments');
+        }
+        arr.splice(idx, 1);
+        const post = inMemoryPosts.find((p) => p.id === postId);
+        if (post) post.comments_count = Math.max(0, (post.comments_count || 1) - 1);
+        break;
+      }
+    }
+
+    try {
+      await supabaseAdmin.from('post_comments').delete().eq('id', commentId).eq('author_id', userId);
+    } catch (_err) {}
+
+    return { deleted: true };
   },
 
   async toggleJoinCommunity(userId: string, communityId: string) {

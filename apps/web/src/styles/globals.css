@@ -18,36 +18,37 @@
 @tailwind utilities;
 
 /* ─── Design Tokens (CSS Custom Properties) ─────────────────────────────── */
-/* Default dark tokens for calm Notion+Discord feel */
+/* Shared workspace tokens: a warm, pastel-neutral canvas with confident cobalt actions. */
 @layer base {
   :root {
+    color-scheme: light;
     /* Surfaces — Soft Off-White Light Theme (Calm & Non-glaring, eye-strain free) */
-    --background: 220 18% 95%;
+    --background: 245 27% 97%;
     /* #F0F3F7 - Soft warm off-white */
-    --surface: 220 18% 98%;
+    --surface: 0 0% 100%;
     /* #F8FAFC - Calm non-glaring off-white */
-    --surface-raised: 220 20% 99%;
+    --surface-raised: 242 33% 99%;
     /* #FAFCFF */
-    --surface-subtle: 220 16% 91%;
+    --surface-subtle: 235 42% 96%;
     /* #E4E8F0 */
-    --border: 220 14% 84%;
+    --border: 231 28% 89%;
     /* #CFD6E2 */
 
     /* Text */
-    --text: 222 47% 11%;
+    --text: 232 24% 16%;
     /* #0F172A */
-    --text-secondary: 215 16% 38%;
+    --text-secondary: 226 13% 40%;
     /* #435064 */
-    --text-muted: 215 16% 54%;
+    --text-muted: 226 11% 53%;
     /* #5F6E83 */
 
     /* Primary (blue) */
-    --primary: 221 83% 53%;
+    --primary: 232 58% 52%;
     /* #2563EB */
     --primary-foreground: 0 0% 100%;
 
     /* AI (violet) */
-    --ai: 262 83% 58%;
+    --ai: 261 62% 56%;
     /* #7C3AED */
     --ai-foreground: 0 0% 100%;
 
@@ -75,13 +76,14 @@
     --ring-offset: 2px;
 
     /* Radius */
-    --radius-control: 0.5rem;
-    --radius-card: 0.75rem;
-    --radius-modal: 1rem;
+    --radius-control: 0.75rem;
+    --radius-card: 1.25rem;
+    --radius-modal: 1.5rem;
   }
 
   /* ─── Dark Mode Tokens ─────────────────────────────────── */
   .dark {
+    color-scheme: dark;
     /* Surfaces — calm Notion+Discord dark palette */
     --background: 222 32% 7%;
     /* #0B0E14 */
@@ -151,7 +153,7 @@
 
   body {
     @apply bg-background text-text-default font-sans text-sm antialiased;
-    line-height: 1.4;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     /* Prevent horizontal overflow on mobile */
@@ -275,10 +277,10 @@
   select:-webkit-autofill:hover,
   select:-webkit-autofill:focus,
   select:-webkit-autofill:active {
-    -webkit-box-shadow: 0 0 0 1000px #121723 inset !important;
-    -webkit-text-fill-color: #E8ECF4 !important;
-    caret-color: #E8ECF4 !important;
-    border-color: #232B3B !important;
+    -webkit-box-shadow: 0 0 0 1000px hsl(var(--surface)) inset !important;
+    -webkit-text-fill-color: hsl(var(--text)) !important;
+    caret-color: hsl(var(--text)) !important;
+    border-color: hsl(var(--border)) !important;
     transition: background-color 5000s ease-in-out 0s;
   }
 
@@ -293,11 +295,11 @@
     -moz-appearance: textfield;
   }
 
-  /* ─── Dark Baseline for Form Controls ────────────────────────────────────── */
+  /* Form controls follow the active theme instead of forcing dark in light mode. */
   input,
   textarea,
   select {
-    color-scheme: dark;
+    color-scheme: inherit;
   }
 }
 

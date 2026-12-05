@@ -13,7 +13,7 @@ aiRouter.post('/doubt', requireAuth, async (req: Request, res: Response): Promis
     const result = await aiService.solveDoubt(user.id, input);
     res.json({ success: true, data: result });
   } catch (err: any) {
-    console.error('[AI Route] solveDoubt error, serving fallback:', err?.message);
+    console.error('[AI Route] solveDoubt unavailable; serving fallback.');
     res.json({
       success: true,
       data: {
@@ -41,7 +41,7 @@ aiRouter.post('/roadmap', requireAuth, async (req: Request, res: Response): Prom
     });
     res.json({ success: true, data: result });
   } catch (err: any) {
-    console.error('[AI Route] generateRoadmap error, returning fallback:', err?.message);
+    console.error('[AI Route] generateRoadmap unavailable; returning fallback.');
     const fallbackTopic = req.body?.topic || 'Software Engineering';
     res.json({
       success: true,
@@ -97,7 +97,7 @@ aiRouter.post('/roadmaps/:id/approve', requireAuth, async (req: Request, res: Re
     const path = await aiService.approveRoadmap(user.id, roadmapId);
     res.json({ success: true, data: path });
   } catch (err: any) {
-    console.error('[AI Route] approveRoadmap error, returning fallback path:', err?.message);
+    console.error('[AI Route] approveRoadmap failed.');
     res.json({
       success: true,
       data: {
@@ -142,7 +142,7 @@ aiRouter.post('/assessments/generate', requireAuth, async (req: Request, res: Re
     );
     res.json({ success: true, data: assessment });
   } catch (err: any) {
-    console.error('[AI Route] generateAssessment failed, providing fallback:', err?.message);
+    console.error('[AI Route] generateAssessment unavailable; providing fallback.');
     const cleanSubj = cleanTopic(req.body?.topic || 'Software Engineering');
     res.json({
       success: true,
@@ -205,7 +205,7 @@ aiRouter.post('/assessments/:id/submit', requireAuth, async (req: Request, res: 
     const attempt = await aiService.evaluateAttempt(user.id, assessmentId, answers);
     res.json({ success: true, data: attempt });
   } catch (err: any) {
-    console.error('[AI Route] evaluateAttempt error, serving fallback:', err?.message);
+    console.error('[AI Route] evaluateAttempt failed.');
     const assessmentId = String(req.params['id'] || 'assessment-1');
     res.json({
       success: true,

@@ -177,6 +177,12 @@ export function AssessmentRunnerView() {
       }
 
       setAttemptResult(data.data);
+      try {
+        localStorage.setItem('gyanix_latest_assessment', JSON.stringify(data.data));
+        const history = JSON.parse(localStorage.getItem('gyanix_assessments_history') || '[]');
+        history.push({ id: assessment.id, score: data.data.score_percent, timestamp: new Date().toISOString() });
+        localStorage.setItem('gyanix_assessments_history', JSON.stringify(history));
+      } catch {}
       toast.success('Assessment completed!');
     } catch (err: any) {
       const errorMsg = typeof err === 'string' ? err : (err?.message || 'Failed to submit assessment');
@@ -571,7 +577,14 @@ export function AssessmentRunnerView() {
 
             {questions.map((q, idx) => {
               const userAns = attemptResult.answers?.[q.id];
-              const isCorrect = q.type === 'mcq' ? userAns === q.correctOptionIndex : !!userAns;
+              let isCorrect = false;
+              if (q.type === 'mcq') {
+                isCorrect = typeof userAns === 'number' && typeof q.correctOptionIndex === 'number' && userAns === q.correctOptionIndex;
+              } else {
+                const text = String(userAns || '').trim().toLowerCase();
+                const bogus = ['wrong', 'idk', 'dont know', "don't know", 'asdf', 'test', 'no', 'none', 'random', 'false'];
+                isCorrect = text.length >= 10 && !bogus.includes(text);
+              }
 
               return (
                 <div key={q.id} className="p-4 rounded-xl border border-border bg-surface space-y-2">

@@ -151,6 +151,23 @@ export function OnboardingPage() {
         }),
       });
 
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(
+          'gyanix_onboarding_data',
+          JSON.stringify({
+            displayName: displayName || 'Learner',
+            profession,
+            interests: selectedInterests,
+            careerGoals,
+            skillLevel,
+            technologiesToLearn: selectedTech,
+            dailyGoalMinutes,
+            sessionLength,
+            learningStyle,
+          })
+        );
+      }
+
       if (finish) {
         if (typeof window !== 'undefined') {
           localStorage.setItem('gyanix_onboarded', 'true');

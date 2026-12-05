@@ -23,11 +23,27 @@ usersRouter.get('/check-username/:username', async (req: Request, res: Response,
   try {
     const { username } = req.params as { username: string };
 
-    const { data } = await supabaseAdmin
+    if (!/^[a-zA-Z0-9_-]{3,30}$/.test(username)) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_USERNAME', message: 'Use 3–30 letters, numbers, underscores or hyphens.' },
+      });
+      return;
+    }
+
+    const { data, error } = await supabaseAdmin
       .from('profiles')
       .select('id')
       .ilike('username', username)
       .maybeSingle();
+
+    if (error) {
+      res.status(503).json({
+        success: false,
+        error: { code: 'USERNAME_CHECK_UNAVAILABLE', message: 'Could not check username availability. Try again.' },
+      });
+      return;
+    }
 
     res.json({ success: true, data: { available: !data } });
   } catch (err) {

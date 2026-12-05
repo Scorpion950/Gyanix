@@ -96,7 +96,9 @@ export function LecturePlayerView() {
     queryKey: ['lecture-item', itemId],
     queryFn: async () => {
       try {
-        const res = await fetch(`${apiUrl}/learning-paths/items/${itemId}`);
+        const headers: Record<string, string> = {};
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const res = await fetch(`${apiUrl}/learning-paths/items/${itemId}`, { headers });
         const json = await res.json();
         return json.data;
       } catch {
@@ -118,22 +120,67 @@ export function LecturePlayerView() {
     durationSeconds: itemData?.durationSeconds || 1800,
   };
 
+  const initialSavedSeconds = typeof window !== 'undefined' && itemId
+    ? parseInt(localStorage.getItem(`gyanix_resume_${itemId}`) || '0', 10) || (itemData?.playback_seconds || 0)
+    : (itemData?.playback_seconds || 0);
+
   // Update progress mutation
   const progressMutation = useMutation({
     mutationFn: async (payload: { status?: LectureStatus; playbackSeconds?: number; postLectureRemark?: string }) => {
-      if (!token || !itemId) return;
-      await fetch(`${apiUrl}/learning-paths/items/${itemId}/progress`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(payload),
-      });
+      const nextStatus = payload.status || savedStatus;
+      const pathId = itemData?.path_id || itemData?.pathId;
+      if (typeof window !== 'undefined') {
+        if (itemId && payload.playbackSeconds !== undefined) {
+          localStorage.setItem(`gyanix_resume_${itemId}`, String(payload.playbackSeconds));
+        }
+        if (nextStatus === 'watching' && (payload.playbackSeconds || currentSeconds) > 0) {
+          const sec = payload.playbackSeconds || currentSeconds;
+          localStorage.setItem(
+            'gyanix_recent_lecture',
+            JSON.stringify({
+              itemId,
+              pathId,
+              title: lectureData.title,
+              pathTitle: itemData?.pathTitle || 'Curriculum Course',
+              folderTitle: itemData?.folderTitle || 'Course Syllabus',
+              thumbnail: itemData?.thumbnail_url || itemData?.thumbnailUrl || `https://img.youtube.com/vi/${activeVideoId}/hqdefault.jpg`,
+              timestamp: formatTimestamp(sec),
+              totalDuration: formatTimestamp(lectureData.durationSeconds),
+              progressPercent: Math.min(100, Math.round((sec / lectureData.durationSeconds) * 100)),
+              timeLeftMinutes: Math.max(1, Math.round((lectureData.durationSeconds - sec) / 60)),
+              playbackSeconds: sec,
+              status: 'watching',
+              updatedAt: Date.now(),
+            })
+          );
+        } else if (nextStatus === 'completed' || nextStatus === 'skipped' || nextStatus === 'on_hold') {
+          // Mark completed or dropped -> MUST NOT show on dashboard
+          localStorage.removeItem('gyanix_recent_lecture');
+        }
+
+        if (pathId && itemId && payload.status) {
+          const localProgress = JSON.parse(localStorage.getItem('gyanix_progress_' + pathId) || '{}');
+          localProgress[itemId] = { status: payload.status, playback_seconds: payload.playbackSeconds || currentSeconds };
+          localStorage.setItem('gyanix_progress_' + pathId, JSON.stringify(localProgress));
+        }
+      }
+
+      if (token && itemId) {
+        await fetch(`${apiUrl}/learning-paths/items/${itemId}/progress`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(payload),
+        });
+      }
     },
     onSuccess: () => {
       setIsSavedIndicator(true);
       setTimeout(() => setIsSavedIndicator(false), 2500);
+      queryClient.invalidateQueries({ queryKey: ['recent-lecture'] });
+      queryClient.invalidateQueries({ queryKey: ['path-details'] });
     },
   });
 
@@ -175,6 +222,13 @@ export function LecturePlayerView() {
       try {
         playerRef.current = new window.YT.Player('yt-player', {
           events: {
+            onReady: () => {
+              if (initialSavedSeconds > 0) {
+                try {
+                  playerRef.current?.seekTo(initialSavedSeconds, true);
+                } catch {}
+              }
+            },
             onStateChange: (event: any) => {
               if (event.data === window.YT.PlayerState.PLAYING) {
                 setIsPlaying(true);
@@ -370,7 +424,7 @@ export function LecturePlayerView() {
           >
             <iframe
               id="yt-player"
-              src={`https://www.youtube-nocookie.com/embed/${lectureData.youtubeVideoId}?autoplay=0&enablejsapi=1&rel=0&origin=${typeof window !== 'undefined' ? encodeURIComponent(window.location.origin) : ''}`}
+              src={`https://www.youtube-nocookie.com/embed/${lectureData.youtubeVideoId}?autoplay=0&enablejsapi=1&rel=0${initialSavedSeconds > 0 ? `&start=${initialSavedSeconds}` : ''}&origin=${typeof window !== 'undefined' ? encodeURIComponent(window.location.origin) : ''}`}
               title={lectureData.title}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen

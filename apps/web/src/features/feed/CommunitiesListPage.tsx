@@ -64,7 +64,12 @@ export function CommunitiesListPage() {
       });
       const data = await res.json();
       if (data.success && data.data) {
-        setCommunities(data.data);
+        const joinedSet = new Set(JSON.parse(localStorage.getItem('gyanix_joined_communities') || '[]'));
+        const enriched = data.data.map((c: any) => ({
+          ...c,
+          isMember: c.isMember || c.isCreator || joinedSet.has(c.id),
+        }));
+        setCommunities(enriched);
       }
     } catch {
       toast.error('Failed to load communities');
@@ -81,10 +86,15 @@ export function CommunitiesListPage() {
       });
       const data = await res.json();
       if (data.success) {
+        const isMember = !!data.data.joined;
+        const joinedSet = new Set(JSON.parse(localStorage.getItem('gyanix_joined_communities') || '[]'));
+        if (isMember) joinedSet.add(communityId);
+        else joinedSet.delete(communityId);
+        localStorage.setItem('gyanix_joined_communities', JSON.stringify(Array.from(joinedSet)));
+
         setCommunities((prev) =>
           prev.map((c) => {
             if (c.id === communityId) {
-              const isMember = data.data.joined;
               return {
                 ...c,
                 isMember,
@@ -125,7 +135,12 @@ export function CommunitiesListPage() {
 
       const data = await res.json();
       if (data.success && data.data) {
-        setCommunities((prev) => [data.data, ...prev]);
+        const created = { ...data.data, isMember: true, isCreator: true };
+        const joinedSet = new Set(JSON.parse(localStorage.getItem('gyanix_joined_communities') || '[]'));
+        joinedSet.add(created.id);
+        localStorage.setItem('gyanix_joined_communities', JSON.stringify(Array.from(joinedSet)));
+
+        setCommunities((prev) => [created, ...prev]);
         toast.success('Community created successfully!');
         setIsCreateOpen(false);
         setCreateName('');
