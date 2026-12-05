@@ -44,3 +44,15 @@ export interface SocialRelationshipStatus {
   isBlockedBy: boolean;
 }
 
+export const profileVisibilityFields = [
+  ['learning_progress', 'Learning progress'],
+  ['current_learning', 'Current lecture'],
+  ['collections', 'Shared collections'],
+  ['roadmaps', 'Roadmap progress'],
+  ['dsa_progress', 'DSA progress'],
+  ['assessments', 'Assessment results'],
+  ['friends', 'Friends list'],
+  ['achievements', 'Achievements'],
+  ['online_status', 'Online status'],
+  ['study_activity', 'Study activity'],
+] as const;

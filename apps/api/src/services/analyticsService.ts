@@ -1,3 +1,4 @@
+import { assertDb } from './database.js';
 import { supabaseAdmin } from '../config/supabase.js';
 
 export const analyticsService = {
@@ -6,100 +7,25 @@ export const analyticsService = {
    * Capped to prevent fraudulent inflation of hours and streaks.
    */
   async recordHeartbeat(userId: string, pathItemId?: string, reportedDeltaSeconds = 30) {
-    // 1. Cap delta between 1 and 60 seconds
-    const validatedDelta = Math.min(Math.max(reportedDeltaSeconds, 1), 60);
-    const today = new Date().toISOString().split('T')[0];
-
-    // 2. Find or create an active session
-    const { data: activeSession } = await supabaseAdmin
-      .from('learning_sessions')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('is_active', true)
-      .maybeSingle();
-
-    if (activeSession) {
-      await supabaseAdmin
-        .from('learning_sessions')
-        .update({
-          duration_seconds: activeSession.duration_seconds + validatedDelta,
-          heartbeat_count: activeSession.heartbeat_count + 1,
-          last_heartbeat_at: new Date().toISOString(),
-        })
-        .eq('id', activeSession.id);
-    } else {
-      await supabaseAdmin.from('learning_sessions').insert({
-        user_id: userId,
-        path_item_id: pathItemId || null,
-        duration_seconds: validatedDelta,
-        heartbeat_count: 1,
-        is_active: true,
-      });
-    }
-
-    // 3. Upsert daily learning rollup
-    const { data: rollup } = await supabaseAdmin
-      .from('daily_learning_rollups')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('date', today)
-      .maybeSingle();
-
-    if (rollup) {
-      await supabaseAdmin
-        .from('daily_learning_rollups')
-        .update({
-          total_seconds: rollup.total_seconds + validatedDelta,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', rollup.id);
-    } else {
-      await supabaseAdmin.from('daily_learning_rollups').insert({
-        user_id: userId,
-        date: today,
-        total_seconds: validatedDelta,
-      });
-    }
-
-    // Check streak milestones
-    await this.checkStreakMilestone(userId);
-
-    return { recorded: true, validatedDelta };
+    const { data, error } = await supabaseAdmin.rpc('record_learning_time', {
+      owner: userId,
+      lecture: pathItemId ?? null,
+      requested_seconds: reportedDeltaSeconds,
+      is_pomodoro: false,
+    });
+    assertDb(error);
+    return { recorded: Number(data) > 0, validatedDelta: Number(data) };
   },
 
-  /**
-   * Log completed Pomodoro block
-   */
   async logPomodoro(userId: string, durationMinutes: number) {
-    const today = new Date().toISOString().split('T')[0];
-    const seconds = durationMinutes * 60;
-
-    const { data: rollup } = await supabaseAdmin
-      .from('daily_learning_rollups')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('date', today)
-      .maybeSingle();
-
-    if (rollup) {
-      await supabaseAdmin
-        .from('daily_learning_rollups')
-        .update({
-          total_seconds: rollup.total_seconds + seconds,
-          pomodoros_completed: rollup.pomodoros_completed + 1,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', rollup.id);
-    } else {
-      await supabaseAdmin.from('daily_learning_rollups').insert({
-        user_id: userId,
-        date: today,
-        total_seconds: seconds,
-        pomodoros_completed: 1,
-      });
-    }
-
-    return { success: true };
+    const { data, error } = await supabaseAdmin.rpc('record_learning_time', {
+      owner: userId,
+      lecture: null,
+      requested_seconds: durationMinutes * 60,
+      is_pomodoro: true,
+    });
+    assertDb(error);
+    return { recorded: Number(data) > 0 };
   },
 
   /**
@@ -109,7 +35,7 @@ export const analyticsService = {
     const today = new Date().toISOString().split('T')[0];
 
     // Today's rollup
-    const { data: todayRollup } = await supabaseAdmin
+    const { data: todayRollup, error: todayError } = await supabaseAdmin
       .from('daily_learning_rollups')
       .select('*')
       .eq('user_id', userId)
@@ -117,7 +43,7 @@ export const analyticsService = {
       .maybeSingle();
 
     // Last 7 days rollups
-    const { data: recentRollups } = await supabaseAdmin
+    const { data: recentRollups, error: recentError } = await supabaseAdmin
       .from('daily_learning_rollups')
       .select('date, total_seconds')
       .eq('user_id', userId)
@@ -131,7 +57,7 @@ export const analyticsService = {
       // If no activity today yet, start checking from yesterday
       const hasToday = recentRollups.some((r) => r.date === today && r.total_seconds > 0);
       if (!hasToday) {
-        checkDate.setDate(checkDate.getDate() - 1);
+        checkDate.setUTCDate(checkDate.getUTCDate() - 1);
       }
 
       for (let i = 0; i < 30; i++) {
@@ -139,7 +65,7 @@ export const analyticsService = {
         const match = recentRollups.find((r) => r.date === dateStr && r.total_seconds > 0);
         if (match) {
           streakDays++;
-          checkDate.setDate(checkDate.getDate() - 1);
+          checkDate.setUTCDate(checkDate.getUTCDate() - 1);
         } else {
           break;
         }
@@ -150,7 +76,7 @@ export const analyticsService = {
     const weekProgress: number[] = [];
     for (let i = 6; i >= 0; i--) {
       const d = new Date();
-      d.setDate(d.getDate() - i);
+      d.setUTCDate(d.getUTCDate() - i);
       const dStr = d.toISOString().split('T')[0];
       const match = recentRollups?.find((r) => r.date === dStr);
       weekProgress.push(Math.round((match?.total_seconds || 0) / 60)); // in minutes
@@ -159,7 +85,7 @@ export const analyticsService = {
     // Check lectures completed this week
     const weekAgo = new Date();
     weekAgo.setDate(weekAgo.getDate() - 7);
-    const { count: lecturesCount } = await supabaseAdmin
+    const { count: lecturesCount, error: lectureError } = await supabaseAdmin
       .from('user_lecture_progress')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', userId)
@@ -167,11 +93,13 @@ export const analyticsService = {
       .gte('completed_at', weekAgo.toISOString());
 
     // Get daily goal minutes from user profile
-    const { data: profile } = await supabaseAdmin
+    const { data: profile, error: profileError } = await supabaseAdmin
       .from('profiles')
       .select('daily_goal_minutes')
       .eq('auth_user_id', userId)
       .maybeSingle();
+
+    for (const error of [todayError, recentError, lectureError, profileError]) assertDb(error);
 
     return {
       todayMinutes: Math.round((todayRollup?.total_seconds || 0) / 60),
@@ -211,12 +139,10 @@ export const analyticsService = {
     if (!ach) return;
 
     try {
-      await supabaseAdmin
-        .from('user_achievements')
-        .insert({
-          user_id: userId,
-          achievement_id: ach.id,
-        });
+      await supabaseAdmin.from('user_achievements').insert({
+        user_id: userId,
+        achievement_id: ach.id,
+      });
     } catch (_err) {
       // Ignore if already unlocked
     }

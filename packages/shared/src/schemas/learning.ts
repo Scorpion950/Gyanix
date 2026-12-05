@@ -11,7 +11,7 @@ export const LectureStatusSchema = z.enum([
 ]);
 
 export const CreateLearningPathSchema = z.object({
-  title: z.string().min(1, 'Title is required').max(150),
+  title: z.string().trim().min(1, 'Title is required').max(150),
   description: z.string().max(2000).optional().nullable(),
   coverUrl: z.union([z.string().url(), z.literal(''), z.null()]).optional(),
   visibility: PathVisibilitySchema.default('private'),
@@ -20,27 +20,27 @@ export const CreateLearningPathSchema = z.object({
 export const UpdateLearningPathSchema = CreateLearningPathSchema.partial();
 
 export const CreateFolderSchema = z.object({
-  title: z.string().min(1, 'Folder title is required').max(100),
-  parentFolderId: z.string().optional().nullable(),
+  title: z.string().trim().min(1, 'Folder title is required').max(100),
+  parentFolderId: z.string().uuid().optional().nullable(),
   position: z.number().int().default(0),
 });
 
 export const AddLectureSchema = z.object({
-  youtubeUrl: z.string().min(1, 'YouTube URL is required'),
-  folderId: z.string().optional().nullable(),
+  youtubeUrl: z.string().trim().min(1, 'YouTube URL is required'),
+  folderId: z.string().uuid().optional().nullable(),
   customTitle: z.string().max(150).optional(),
   position: z.number().int().default(0),
 });
 
 export const ImportPlaylistSchema = z.object({
-  playlistUrl: z.string().min(1, 'Playlist URL is required'),
+  playlistUrl: z.string().trim().min(1, 'Playlist URL is required'),
   pathTitle: z.string().max(150).optional(),
   visibility: PathVisibilitySchema.default('private'),
 });
 
 export const UpdateLectureProgressSchema = z.object({
   status: LectureStatusSchema.optional(),
-  playbackSeconds: z.number().int().min(0).optional(),
+  playbackSeconds: z.number().int().min(0).max(86400).optional(),
   skipReason: z.string().max(300).optional().nullable(),
   postLectureRemark: z.string().max(500).optional().nullable(),
 });
@@ -64,4 +64,3 @@ export type AddLectureInput = z.infer<typeof AddLectureSchema>;
 export type ImportPlaylistInput = z.infer<typeof ImportPlaylistSchema>;
 export type UpdateLectureProgressInput = z.infer<typeof UpdateLectureProgressSchema>;
 export type ReorderItemsInput = z.infer<typeof ReorderItemsSchema>;
-

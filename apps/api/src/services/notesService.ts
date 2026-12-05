@@ -1,244 +1,175 @@
-import { supabaseAdmin } from '../config/supabase.js';
-import type { CreateNoteInput, UpdateNoteInput, CreateCollectionInput } from '@gyanix/shared';
+import { createUserClient } from '../config/supabase.js';
+import { assertDb, ownedRecord, visibleRecord } from './database.js';
+import { createError } from '../middleware/errorHandler.js';
+import type { CreateCollectionInput, CreateNoteInput, UpdateNoteInput } from '@gyanix/shared';
 
-// Resilient in-memory store for environments without migrated Supabase tables
-const inMemoryNotes = new Map<string, any[]>();
-const inMemoryCollections = new Map<string, any[]>();
+type Client = ReturnType<typeof createUserClient>;
+type NoteRow = {
+  title?: string;
+  content_markdown?: string;
+  collection_id?: string | null;
+  path_id?: string | null;
+  path_item_id?: string | null;
+  timestamp_seconds?: number | null;
+  deadline_at?: string | null;
+  priority?: CreateNoteInput['priority'];
+  is_pinned?: boolean;
+  roadmap_id?: string | null;
+};
+
+async function noteFields(db: Client, userId: string, input: UpdateNoteInput): Promise<NoteRow> {
+  if (input.collectionId) await ownedRecord(db, 'notes_collections', input.collectionId, userId);
+  if (input.roadmapId) await ownedRecord(db, 'ai_roadmaps', input.roadmapId, userId);
+  if (input.pathItemId) {
+    const { data, error } = await db
+      .from('path_items')
+      .select('path_id')
+      .eq('id', input.pathItemId)
+      .maybeSingle();
+    const lecture = visibleRecord(data, error, 'Lecture');
+    if (input.pathId && input.pathId !== lecture.path_id)
+      throw createError('Select a lecture in this collection.', 400, 'INVALID_REFERENCE');
+    input = { ...input, pathId: lecture.path_id };
+  } else if (input.pathId) {
+    const { data, error } = await db
+      .from('learning_paths')
+      .select('id')
+      .eq('id', input.pathId)
+      .maybeSingle();
+    visibleRecord(data, error, 'Learning collection');
+  }
+
+  return {
+    ...(input.title !== undefined && { title: input.title }),
+    ...(input.contentMarkdown !== undefined && { content_markdown: input.contentMarkdown }),
+    ...(input.collectionId !== undefined && { collection_id: input.collectionId }),
+    ...(input.pathId !== undefined && { path_id: input.pathId }),
+    ...(input.pathItemId !== undefined && { path_item_id: input.pathItemId }),
+    ...(input.roadmapId !== undefined && { roadmap_id: input.roadmapId }),
+    ...(input.timestampSeconds !== undefined && { timestamp_seconds: input.timestampSeconds }),
+    ...(input.deadlineAt !== undefined && { deadline_at: input.deadlineAt }),
+    ...(input.priority !== undefined && { priority: input.priority }),
+    ...(input.isPinned !== undefined && { is_pinned: input.isPinned }),
+  };
+}
 
 export const notesService = {
-  async createNote(userId: string, input: CreateNoteInput) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('notes')
-        .insert({
-          user_id: userId,
-          collection_id: input.collectionId || null,
-          path_id: input.pathId || null,
-          path_item_id: input.pathItemId || null,
-          timestamp_seconds: input.timestampSeconds ?? null,
-          title: input.title,
-          content_markdown: input.contentMarkdown || '',
-          priority: input.priority || 'medium',
-          deadline_at: input.deadlineAt || null,
-          is_pinned: input.isPinned ?? false,
-        })
-        .select()
-        .single();
-
-      if (!error && data) {
-        // Increment notes_created counter in today's rollup
-        const today = new Date().toISOString().split('T')[0];
-        try {
-          await supabaseAdmin.rpc('increment_daily_notes', { p_user_id: userId, p_date: today });
-        } catch (_err) {
-          try {
-            await supabaseAdmin
-              .from('daily_learning_rollups')
-              .upsert(
-                { user_id: userId, date: today, notes_created: 1 },
-                { onConflict: 'user_id,date' },
-              );
-          } catch (_e) {}
-        }
-        return data;
-      }
-    } catch (_err) {
-      // Fall through to in-memory fallback
-    }
-
-    const fallbackNote = {
-      id: 'note-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-      user_id: userId,
-      collection_id: input.collectionId || null,
-      path_id: input.pathId || null,
-      path_item_id: input.pathItemId || null,
-      timestamp_seconds: input.timestampSeconds ?? null,
-      title: input.title,
-      content_markdown: input.contentMarkdown || '',
-      priority: input.priority || 'medium',
-      deadline_at: input.deadlineAt || null,
-      is_pinned: input.isPinned ?? false,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      collection: null,
-    };
-
-    const userNotes = inMemoryNotes.get(userId) || [];
-    userNotes.unshift(fallbackNote);
-    inMemoryNotes.set(userId, userNotes);
-    return fallbackNote;
-  },
-
-  async updateNote(userId: string, noteId: string, input: UpdateNoteInput) {
-    try {
-      const updatePayload: Record<string, any> = {
-        updated_at: new Date().toISOString(),
-      };
-
-      const content = input.contentMarkdown ?? (input as any).content_markdown;
-      if (input.title !== undefined) updatePayload['title'] = input.title;
-      if (content !== undefined) updatePayload['content_markdown'] = content;
-      if (input.collectionId !== undefined) updatePayload['collection_id'] = input.collectionId;
-      if (input.priority !== undefined) updatePayload['priority'] = input.priority;
-      if (input.deadlineAt !== undefined) updatePayload['deadline_at'] = input.deadlineAt;
-      if (input.isPinned !== undefined) updatePayload['is_pinned'] = input.isPinned;
-
-      const { data, error } = await supabaseAdmin
-        .from('notes')
-        .update(updatePayload)
-        .eq('id', noteId)
-        .eq('user_id', userId)
-        .select()
-        .single();
-
-      if (!error && data) return data;
-    } catch (_err) {}
-
-    const userNotes = inMemoryNotes.get(userId) || [];
-    const note = userNotes.find((n) => n.id === noteId);
-    if (note) {
-      const content = input.contentMarkdown ?? (input as any).content_markdown;
-      if (input.title !== undefined) note.title = input.title;
-      if (content !== undefined) note.content_markdown = content;
-      if (input.collectionId !== undefined) note.collection_id = input.collectionId;
-      if (input.priority !== undefined) note.priority = input.priority;
-      if (input.deadlineAt !== undefined) note.deadline_at = input.deadlineAt;
-      if (input.isPinned !== undefined) note.is_pinned = input.isPinned;
-      note.updated_at = new Date().toISOString();
-      return note;
-    }
-    const content = input.contentMarkdown ?? (input as any).content_markdown;
-    return { id: noteId, ...input, content_markdown: content ?? '', updated_at: new Date().toISOString() };
-  },
-
-  async deleteNote(userId: string, noteId: string) {
-    try {
-      const { error } = await supabaseAdmin
-        .from('notes')
-        .delete()
-        .eq('id', noteId)
-        .eq('user_id', userId);
-
-      if (!error) return true;
-    } catch (_err) {}
-
-    const userNotes = inMemoryNotes.get(userId) || [];
-    inMemoryNotes.set(userId, userNotes.filter((n) => n.id !== noteId));
-    return true;
-  },
-
   async listNotes(
+    db: Client,
     userId: string,
-    options: {
+    filters: {
       collectionId?: string | undefined;
       pathItemId?: string | undefined;
-      query?: string | undefined;
+      limit: number;
+      offset: number;
     },
   ) {
-    try {
-      let q = supabaseAdmin
-        .from('notes')
-        .select(`
-          *,
-          collection:notes_collections (id, title, color)
-        `)
-        .eq('user_id', userId);
-
-      if (options.collectionId) {
-        q = q.eq('collection_id', options.collectionId);
-      }
-      if (options.pathItemId) {
-        q = q.eq('path_item_id', options.pathItemId);
-      }
-      if (options.query) {
-        q = q.ilike('title', `%${options.query}%`);
-      }
-
-      const { data, error } = await q.order('is_pinned', { ascending: false }).order('updated_at', { ascending: false });
-
-      if (!error && data) return data;
-    } catch (_err) {}
-
-    let list = inMemoryNotes.get(userId) || [];
-    if (options.collectionId) {
-      list = list.filter((n) => n.collection_id === options.collectionId);
-    }
-    if (options.query) {
-      const q = options.query.toLowerCase();
-      list = list.filter((n) => n.title.toLowerCase().includes(q) || n.content_markdown.toLowerCase().includes(q));
-    }
-    return list;
+    let query = db
+      .from('notes')
+      .select('*')
+      .eq('user_id', userId)
+      .order('is_pinned', { ascending: false })
+      .order('updated_at', { ascending: false })
+      .order('id')
+      .range(filters.offset, filters.offset + filters.limit - 1);
+    if (filters.collectionId) query = query.eq('collection_id', filters.collectionId);
+    if (filters.pathItemId) query = query.eq('path_item_id', filters.pathItemId);
+    const { data, error } = await query;
+    assertDb(error);
+    return data ?? [];
   },
 
-  async listCollections(userId: string) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('notes_collections')
-        .select('*')
-        .eq('user_id', userId)
-        .order('title', { ascending: true });
-
-      if (!error && data && data.length > 0) return data;
-    } catch (_err) {}
-
-    const userCollections = inMemoryCollections.get(userId) || [];
-    return userCollections;
+  async searchNotes(
+    db: Client,
+    filters: {
+      q?: string | undefined;
+      collectionId?: string | undefined;
+      important?: string | undefined;
+      limit: number;
+      offset: number;
+    },
+  ) {
+    const { data, error } = await db.rpc('search_personal_notes', {
+      search_text: filters.q ?? '',
+      subject: filters.collectionId ?? null,
+      important: filters.important === 'true',
+      page_limit: filters.limit,
+      page_offset: filters.offset,
+    });
+    assertDb(error);
+    return data ?? [];
   },
 
-  async createCollection(userId: string, input: CreateCollectionInput) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('notes_collections')
-        .insert({
-          user_id: userId,
-          title: input.title,
-          description: input.description || null,
-          color: input.color || '#2563EB',
-        })
-        .select()
-        .single();
-
-      if (!error && data) return data;
-    } catch (_err) {}
-
-    const newCol = {
-      id: 'col-' + Date.now(),
-      user_id: userId,
-      title: input.title,
-      description: input.description || null,
-      color: input.color || '#2563EB',
-      created_at: new Date().toISOString(),
-    };
-    const list = inMemoryCollections.get(userId) || [];
-    list.push(newCol);
-    inMemoryCollections.set(userId, list);
-    return newCol;
+  async getNote(db: Client, userId: string, id: string) {
+    const { data, error } = await db
+      .from('notes')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('id', id)
+      .maybeSingle();
+    return visibleRecord(data, error, 'Note');
   },
 
-  async deleteCollection(userId: string, collectionId: string) {
-    try {
-      await supabaseAdmin
-        .from('notes_collections')
-        .delete()
-        .eq('id', collectionId)
-        .eq('user_id', userId);
+  async createNote(db: Client, userId: string, input: CreateNoteInput) {
+    const fields = await noteFields(db, userId, input);
+    const { data, error } = await db
+      .from('notes')
+      .insert({ ...fields, user_id: userId })
+      .select()
+      .single();
+    return visibleRecord(data, error, 'Note');
+  },
 
-      await supabaseAdmin
-        .from('notes')
-        .update({ collection_id: null })
-        .eq('collection_id', collectionId)
-        .eq('user_id', userId);
-    } catch (_err) {}
+  async updateNote(db: Client, userId: string, id: string, input: UpdateNoteInput) {
+    const fields = await noteFields(db, userId, input);
+    const { data, error } = await db
+      .from('notes')
+      .update(fields)
+      .eq('id', id)
+      .eq('user_id', userId)
+      .select()
+      .maybeSingle();
+    return visibleRecord(data, error, 'Note');
+  },
 
-    const list = inMemoryCollections.get(userId) || [];
-    inMemoryCollections.set(userId, list.filter((c) => c.id !== collectionId));
+  async deleteNote(db: Client, userId: string, id: string) {
+    const { data, error } = await db
+      .from('notes')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle();
+    return visibleRecord(data, error, 'Note');
+  },
 
-    const userNotes = inMemoryNotes.get(userId) || [];
-    for (const n of userNotes) {
-      if (n.collection_id === collectionId) {
-        n.collection_id = null;
-      }
-    }
-    return true;
+  async listCollections(db: Client, userId: string) {
+    const { data, error } = await db
+      .from('notes_collections')
+      .select('*')
+      .eq('user_id', userId)
+      .order('title');
+    assertDb(error);
+    return data ?? [];
+  },
+
+  async createCollection(db: Client, userId: string, input: CreateCollectionInput) {
+    const { data, error } = await db
+      .from('notes_collections')
+      .insert({ ...input, user_id: userId })
+      .select()
+      .single();
+    return visibleRecord(data, error, 'Subject');
+  },
+
+  async deleteCollection(db: Client, userId: string, id: string) {
+    const { data, error } = await db
+      .from('notes_collections')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle();
+    return visibleRecord(data, error, 'Subject');
   },
 };

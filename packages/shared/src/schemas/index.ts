@@ -12,3 +12,4 @@ export * from './messaging.js';
 export * from './rooms.js';
 export * from './searchChallenges.js';
 
+export * from './youtube.js';

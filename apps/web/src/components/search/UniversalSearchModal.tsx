@@ -13,7 +13,7 @@ import {
   FolderKanban,
   ArrowRight,
 } from 'lucide-react';
-import { useAuthStore } from '@/stores/authStore.ts';
+import { apiRequest } from '@/lib/api.ts';
 
 interface SearchResult {
   type: 'path' | 'problem' | 'note' | 'community' | 'user' | 'roadmap';
@@ -30,7 +30,6 @@ interface UniversalSearchModalProps {
 
 export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalProps) {
   const navigate = useNavigate();
-  const { session } = useAuthStore();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -78,33 +77,33 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
       return;
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
       setSearchError('');
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, {
-          headers: session?.access_token
-            ? { Authorization: `Bearer ${session.access_token}` }
-            : {},
-        });
-        if (!res.ok) throw new Error('Search endpoint unavailable');
-        const data = await res.json();
-        if (data.success && Array.isArray(data.data)) {
-          setResults(data.data);
+        const matches = await apiRequest<SearchResult[]>(
+          `/search?q=${encodeURIComponent(query.trim())}`,
+          { signal: controller.signal },
+        );
+        if (!controller.signal.aborted) {
+          setResults(matches);
           setSelectedIndex(0);
-        } else {
-          throw new Error('Search endpoint returned an invalid response');
         }
       } catch {
-        setResults([]);
-        setSearchError('Search is temporarily unavailable. You can still jump to a section using the buttons above.');
+        if (!controller.signal.aborted) {
+          setResults([]);
+          setSearchError('Search is temporarily unavailable.');
+        }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
-    }, 200);
-
-    return () => clearTimeout(timer);
-  }, [query, session?.access_token]);
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -209,11 +208,7 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
         }
       }}
     >
-      <div
-        className="fixed inset-0"
-        onClick={onClose}
-        aria-hidden="true"
-      />
+      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: -10 }}
@@ -271,10 +266,15 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
 
         {/* Results List */}
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          {searchError && <div className="p-5 text-center text-xs text-danger" role="alert">{searchError}</div>}
+          {searchError && (
+            <div className="p-5 text-center text-xs text-danger" role="alert">
+              {searchError}
+            </div>
+          )}
           {query.trim() && results.length === 0 && !loading && !searchError && (
             <div className="p-8 text-center text-xs text-text-muted">
-              No matching learning resources found for "{query}". Try a different keyword or click one of the pills above.
+              No matching learning resources found for "{query}". Try a different keyword or click
+              one of the pills above.
             </div>
           )}
 
@@ -361,6 +361,6 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
         </div>
       </motion.div>
     </div>,
-    document.body
+    document.body,
   );
 }

@@ -1,3 +1,9 @@
+import { asyncRoute } from '../middleware/asyncRoute.js';
+import { rateLimit } from '../middleware/rateLimit.js';
+import { createError } from '../middleware/errorHandler.js';
+import { supabaseAdmin } from '../config/supabase.js';
+import { assertDb, recordId } from '../services/database.js';
+import { runInput, runnerStatus, runWithJudge } from '../services/codeRunner.js';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { codingService } from '../services/codingService.js';
@@ -14,162 +20,207 @@ export const codingRouter = Router();
 
 // ─── Problems (Public/Authenticated) ──────────────────────────────────────────
 
-codingRouter.get('/problems', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const category = req.query['category'] as string | undefined;
-    const difficulty = req.query['difficulty'] ? Number(req.query['difficulty']) : undefined;
-    const search = req.query['search'] as string | undefined;
-
-    const problems = await codingService.listProblems({ category, difficulty, search });
-    res.json({ success: true, data: problems });
-  } catch (err) {
-    next(err);
-  }
-});
-
-codingRouter.get('/problems/:slug', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const slug = String(req.params['slug']);
-    const problem = await codingService.getProblemBySlug(slug);
-    res.json({ success: true, data: problem });
-  } catch (err) {
-    next(err);
-  }
-});
-
-codingRouter.post('/submit', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
+codingRouter.get(
+  '/runner',
+  requireAuth,
+  asyncRoute(async (_req, res) => {
+    res.json({ success: true, data: runnerStatus() });
+  }),
+);
+codingRouter.post(
+  '/run',
+  requireAuth,
+  rateLimit(10, 60_000),
+  asyncRoute(async (req, res) => {
     const { user } = req as AuthenticatedRequest;
-    const input = SubmitCodeSchema.parse(req.body);
-    const result = await codingService.submitSolution(user.id, input);
-    res.json({ success: true, data: result });
-  } catch (err) {
-    next(err);
-  }
-});
+    const { data, error } = await supabaseAdmin
+      .from('user_settings')
+      .select('playground_enabled')
+      .eq('user_id', user.id)
+      .maybeSingle();
+    assertDb(error);
+    if (!data?.playground_enabled)
+      throw createError('Enable the Code Playground in your profile.', 403, 'PLAYGROUND_DISABLED');
+    const execution = await runWithJudge(runInput.parse(req.body));
+    res.json({ success: true, data: execution });
+  }),
+);
+
+codingRouter.get(
+  '/problems',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const category = req.query['category'] as string | undefined;
+      const difficulty = req.query['difficulty'] ? Number(req.query['difficulty']) : undefined;
+      const search = req.query['search'] as string | undefined;
+
+      const problems = await codingService.listProblems({ category, difficulty, search });
+      res.json({ success: true, data: problems });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+codingRouter.get(
+  '/problems/:slug',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const slug = String(req.params['slug']);
+      const problem = await codingService.getProblemBySlug(slug);
+      res.json({ success: true, data: problem });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+codingRouter.post(
+  '/submit',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { user } = req as AuthenticatedRequest;
+      const input = SubmitCodeSchema.parse(req.body);
+      const result = await codingService.submitSolution(user.id, input);
+      res.json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 // ─── Practice Tracker ─────────────────────────────────────────────────────────
 
-codingRouter.get('/practice', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
+codingRouter.get(
+  '/practice',
+  requireAuth,
+  asyncRoute(async (req, res) => {
     const { user } = req as AuthenticatedRequest;
-    const status = req.query['status'] as string | undefined;
-    const category = req.query['category'] as string | undefined;
-
-    const entries = await codingService.listPracticeEntries(user.id, { status, category });
-    res.json({ success: true, data: entries });
-  } catch (_err) {
-    res.json({ success: true, data: [] });
-  }
-});
-
-codingRouter.post('/practice', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const body = {
-      ...req.body,
-      externalUrl: req.body?.externalUrl || undefined,
-      difficulty: Number(req.body?.difficulty) || 3,
-      timeSpentSeconds: Number(req.body?.timeSpentSeconds) || 0,
-    };
-    const input = CreatePracticeEntrySchema.parse(body);
-    const entry = await codingService.createPracticeEntry(user.id, input);
-    res.json({ success: true, data: entry });
-  } catch (err: any) {
-    const { user } = req as AuthenticatedRequest;
-    const fallback = await codingService.createPracticeEntry(user?.id || 'guest', {
-      title: req.body?.title || 'Practice Problem',
-      platform: req.body?.platform || 'LeetCode',
-      category: req.body?.category || 'Algorithms',
-      difficulty: Number(req.body?.difficulty) || 3,
-      status: req.body?.status || 'attempted',
-      timeSpentSeconds: Number(req.body?.timeSpentSeconds) || 1200,
-      solutionNotes: req.body?.solutionNotes || undefined,
-      language: req.body?.language || 'javascript',
+    const status = typeof req.query['status'] === 'string' ? req.query['status'] : undefined;
+    const category = typeof req.query['category'] === 'string' ? req.query['category'] : undefined;
+    res.json({
+      success: true,
+      data: await codingService.listPracticeEntries(user.id, { status, category }),
     });
-    res.json({ success: true, data: fallback });
-  }
-});
-
-codingRouter.patch('/practice/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
+  }),
+);
+codingRouter.post(
+  '/practice',
+  requireAuth,
+  asyncRoute(async (req, res) => {
     const { user } = req as AuthenticatedRequest;
-    const entryId = String(req.params['id']);
-    const input = UpdatePracticeEntrySchema.parse(req.body);
-    const updated = await codingService.updatePracticeEntry(user.id, entryId, input);
-    res.json({ success: true, data: updated });
-  } catch (err: any) {
-    res.json({ success: true, data: { id: req.params['id'], ...req.body } });
-  }
-});
-
-codingRouter.delete('/practice/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
+    res
+      .status(201)
+      .json({
+        success: true,
+        data: await codingService.createPracticeEntry(
+          user.id,
+          CreatePracticeEntrySchema.parse(req.body),
+        ),
+      });
+  }),
+);
+codingRouter.patch(
+  '/practice/:id',
+  requireAuth,
+  asyncRoute(async (req, res) => {
     const { user } = req as AuthenticatedRequest;
-    const entryId = String(req.params['id']);
-    await codingService.deletePracticeEntry(user.id, entryId);
-    res.json({ success: true, data: { deleted: true } });
-  } catch (_err) {
-    res.json({ success: true, data: { deleted: true } });
-  }
-});
-
-// ─── Snippets / Playgrounds ───────────────────────────────────────────────────
-
-codingRouter.get('/snippets', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
+    res.json({
+      success: true,
+      data: await codingService.updatePracticeEntry(
+        user.id,
+        recordId.parse(req.params['id']),
+        UpdatePracticeEntrySchema.parse(req.body),
+      ),
+    });
+  }),
+);
+codingRouter.delete(
+  '/practice/:id',
+  requireAuth,
+  asyncRoute(async (req, res) => {
     const { user } = req as AuthenticatedRequest;
-    const snippets = await codingService.listSnippets(user.id);
-    res.json({ success: true, data: snippets });
-  } catch (err) {
-    next(err);
-  }
-});
+    res.json({
+      success: true,
+      data: await codingService.deletePracticeEntry(user.id, recordId.parse(req.params['id'])),
+    });
+  }),
+);
 
-codingRouter.post('/snippets', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const input = CreateSnippetSchema.parse(req.body);
-    const snippet = await codingService.createSnippet(user.id, input);
-    res.json({ success: true, data: snippet });
-  } catch (err) {
-    next(err);
-  }
-});
+codingRouter.get(
+  '/snippets',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { user } = req as AuthenticatedRequest;
+      const snippets = await codingService.listSnippets(user.id);
+      res.json({ success: true, data: snippets });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
-codingRouter.patch('/snippets/:id', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const snippetId = String(req.params['id']);
-    const input = UpdateSnippetSchema.parse(req.body);
-    const updated = await codingService.updateSnippet(user.id, snippetId, input);
-    res.json({ success: true, data: updated });
-  } catch (err) {
-    next(err);
-  }
-});
+codingRouter.post(
+  '/snippets',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { user } = req as AuthenticatedRequest;
+      const input = CreateSnippetSchema.parse(req.body);
+      const snippet = await codingService.createSnippet(user.id, input);
+      res.json({ success: true, data: snippet });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
-codingRouter.delete('/snippets/:id', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const snippetId = String(req.params['id']);
-    await codingService.deleteSnippet(user.id, snippetId);
-    res.json({ success: true, data: { deleted: true } });
-  } catch (err) {
-    next(err);
-  }
-});
+codingRouter.patch(
+  '/snippets/:id',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { user } = req as AuthenticatedRequest;
+      const snippetId = String(req.params['id']);
+      const input = UpdateSnippetSchema.parse(req.body);
+      const updated = await codingService.updateSnippet(user.id, snippetId, input);
+      res.json({ success: true, data: updated });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+codingRouter.delete(
+  '/snippets/:id',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { user } = req as AuthenticatedRequest;
+      const snippetId = String(req.params['id']);
+      await codingService.deleteSnippet(user.id, snippetId);
+      res.json({ success: true, data: { deleted: true } });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 // ─── 4-Step AI Coding Assistant ──────────────────────────────────────────────
 
-codingRouter.post('/assist', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const input = AICodingAssistSchema.parse(req.body);
-    const result = await codingService.aiCodingAssist(user.id, input);
-    res.json({ success: true, data: result });
-  } catch (err) {
-    next(err);
-  }
-});
-
+codingRouter.post(
+  '/assist',
+  requireAuth,
+  rateLimit(10, 60_000),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const input = AICodingAssistSchema.parse(req.body);
+      const result = await codingService.aiCodingAssist(input);
+      res.json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  },
+);

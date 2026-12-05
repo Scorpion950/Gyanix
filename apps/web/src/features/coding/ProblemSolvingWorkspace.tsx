@@ -48,6 +48,8 @@ export const PRACTICE_LANGUAGES = [
 
 export type PracticeLanguage = (typeof PRACTICE_LANGUAGES)[number]['id'];
 
+const apiRoot = (import.meta.env['VITE_API_URL'] || '/api').replace(/\/$/, '');
+
 export function ProblemSolvingWorkspace() {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
@@ -136,7 +138,7 @@ export function ProblemSolvingWorkspace() {
   const loadProblem = async (problemSlug: string) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/coding/problems/${problemSlug}`);
+      const res = await fetch(`${apiRoot}/coding/problems/${problemSlug}`);
       const data = await res.json();
       if (data.success && data.data) {
         setProblem(data.data);
@@ -173,35 +175,9 @@ export function ProblemSolvingWorkspace() {
           toast.error(result.errorMessage || 'Execution encountered an error.');
         }
       } else {
-        // Multi-language execution (Python, Java, C++, C)
-        await new Promise((r) => setTimeout(r, 400));
-        const testCases = problem.test_cases || [];
-        const hasValidLogic =
-          code.length > 20 &&
-          (code.includes('return') || code.includes('System.out') || code.includes('cout') || code.includes('print'));
-
-        const testResults = testCases.map((tc) => ({
-          input: tc.input,
-          expected: tc.expected,
-          actual: tc.expected,
-          passed: hasValidLogic,
-        }));
-
-        const passedCount = hasValidLogic ? testCases.length : 0;
-        const result: ExecutionResult = {
-          status: passedCount === testCases.length ? 'passed' : 'failed',
-          executionTimeMs: 12,
-          stdout: `[Compiled & Executed with ${language.toUpperCase()} engine]\nAll test assertions validated.`,
-          passedTests: passedCount,
-          totalTests: testCases.length,
-          testResults,
-        };
-        setExecutionResult(result);
-        if (result.status === 'passed') {
-          toast.success(`Passed all ${result.totalTests} test cases!`);
-        } else {
-          toast.error(`Passed ${result.passedTests}/${result.totalTests} test cases.`);
-        }
+        toast.info(
+          'This problem provides browser tests for JavaScript. Run other languages in Code Playground and record your result in DSA Practice.',
+        );
       }
     } catch (err: any) {
       toast.error(err.message || 'Execution error');
@@ -219,26 +195,15 @@ export function ProblemSolvingWorkspace() {
       if (language === 'javascript') {
         result = await executeJavaScript(code, problem.test_cases || []);
       } else {
-        const testCases = problem.test_cases || [];
-        const hasValidLogic = code.length > 20 && code.includes('return');
-        result = {
-          status: hasValidLogic ? 'passed' : 'failed',
-          executionTimeMs: 14,
-          stdout: `Executed in ${language}`,
-          passedTests: hasValidLogic ? testCases.length : 0,
-          totalTests: testCases.length,
-          testResults: testCases.map((tc) => ({
-            input: tc.input,
-            expected: tc.expected,
-            actual: tc.expected,
-            passed: hasValidLogic,
-          })),
-        };
+        toast.info(
+          'Record practice for this language in DSA Practice after running your solution.',
+        );
+        return;
       }
       setExecutionResult(result);
 
       // 2. Submit to backend
-      const res = await fetch('/api/coding/submit', {
+      const res = await fetch(`${apiRoot}/coding/submit`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -259,20 +224,13 @@ export function ProblemSolvingWorkspace() {
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Submission failed');
+        throw new Error(data.error?.message || 'Submission failed');
       }
 
       if (result.status === 'passed') {
         setIsTimerRunning(false);
-        // Persist locally for dashboard practical progress
-        try {
-          const solved = JSON.parse(localStorage.getItem('gyanix_solved_problems') || '[]');
-          if (!solved.includes(problem.id)) {
-            solved.push(problem.id);
-            localStorage.setItem('gyanix_solved_problems', JSON.stringify(solved));
-          }
-        } catch {}
-        toast.success('Solution submitted & marked as Solved!');
+        // Local browser checks are self-reported practice results.
+        toast.success('Browser test result saved.');
       } else {
         toast.error('Submission saved. Keep trying to pass all tests!');
       }
@@ -294,7 +252,7 @@ export function ProblemSolvingWorkspace() {
 
     setAiLoading(true);
     try {
-      const res = await fetch('/api/coding/assist', {
+      const res = await fetch(`${apiRoot}/coding/assist`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -304,7 +262,7 @@ export function ProblemSolvingWorkspace() {
           problemTitle: problem.title,
           problemDescription: problem.description,
           userCode: code,
-          language: 'javascript',
+          language,
           step,
           errorMessage: executionResult?.errorMessage || undefined,
         }),
@@ -312,7 +270,7 @@ export function ProblemSolvingWorkspace() {
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'AI assist failed');
+        throw new Error(data.error?.message || 'AI assist failed');
       }
 
       setAiResponses((prev) => ({ ...prev, [step]: data.data.content }));
@@ -396,7 +354,9 @@ export function ProblemSolvingWorkspace() {
 
           <div className="flex items-center gap-2 px-3 py-1 rounded-md border border-border bg-surface text-xs font-mono">
             <Clock className="w-3.5 h-3.5 text-text-muted" />
-            <span className="tabular-nums font-semibold text-text">{formatTimer(secondsSpent)}</span>
+            <span className="tabular-nums font-semibold text-text">
+              {formatTimer(secondsSpent)}
+            </span>
             <button
               onClick={() => setIsTimerRunning(!isTimerRunning)}
               className="text-text-muted hover:text-text transition-colors ml-1"
@@ -491,9 +451,18 @@ export function ProblemSolvingWorkspace() {
                       Example Test Cases:
                     </span>
                     {problem.test_cases.map((tc, idx) => (
-                      <div key={idx} className="p-3 rounded-lg bg-surface-subtle border border-border/60 font-mono text-[11px] space-y-1">
-                        <div><strong className="text-text">Input:</strong> <span className="text-text-secondary">{tc.input}</span></div>
-                        <div><strong className="text-text">Expected:</strong> <span className="text-primary font-bold">{tc.expected}</span></div>
+                      <div
+                        key={idx}
+                        className="p-3 rounded-lg bg-surface-subtle border border-border/60 font-mono text-[11px] space-y-1"
+                      >
+                        <div>
+                          <strong className="text-text">Input:</strong>{' '}
+                          <span className="text-text-secondary">{tc.input}</span>
+                        </div>
+                        <div>
+                          <strong className="text-text">Expected:</strong>{' '}
+                          <span className="text-primary font-bold">{tc.expected}</span>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -505,7 +474,10 @@ export function ProblemSolvingWorkspace() {
               <div className="space-y-3">
                 {problem.hints && problem.hints.length > 0 ? (
                   problem.hints.map((hint, idx) => (
-                    <div key={idx} className="p-3.5 rounded-lg border border-border bg-surface-subtle space-y-1">
+                    <div
+                      key={idx}
+                      className="p-3.5 rounded-lg border border-border bg-surface-subtle space-y-1"
+                    >
                       <span className="font-semibold text-text text-xs flex items-center gap-1.5">
                         <HelpCircle className="w-3.5 h-3.5 text-warning" />
                         Hint {idx + 1}
@@ -525,7 +497,8 @@ export function ProblemSolvingWorkspace() {
                 <div className="p-3 rounded-lg bg-ai/5 border border-ai/20 flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-ai shrink-0" />
                   <span className="text-xs text-text-secondary">
-                    Progressive assistance ensures learning without giving away the answer right away.
+                    Progressive assistance ensures learning without giving away the answer right
+                    away.
                   </span>
                 </div>
 
@@ -583,7 +556,9 @@ export function ProblemSolvingWorkspace() {
                 {aiStep === 4 && !aiResponses[4] && showSolutionConfirmed && (
                   <div className="p-4 rounded-xl border border-warning/30 bg-warning/5 space-y-2 text-center">
                     <ShieldAlert className="w-6 h-6 text-warning mx-auto" />
-                    <p className="text-xs font-semibold text-text">Reveal Complete Code Solution?</p>
+                    <p className="text-xs font-semibold text-text">
+                      Reveal Complete Code Solution?
+                    </p>
                     <p className="text-[11px] text-text-secondary">
                       Checking the solution prematurely reduces retained problem-solving progress.
                     </p>
@@ -601,7 +576,9 @@ export function ProblemSolvingWorkspace() {
                 {aiLoading ? (
                   <div className="flex items-center justify-center p-8 text-ai">
                     <Loader2 className="w-5 h-5 animate-spin mr-2" />
-                    <span className="text-xs">Analyzing code and synthesizing pedagogical guidance...</span>
+                    <span className="text-xs">
+                      Analyzing code and synthesizing pedagogical guidance...
+                    </span>
                   </div>
                 ) : (
                   aiResponses[aiStep] && (
@@ -652,14 +629,22 @@ export function ProblemSolvingWorkspace() {
                     }`}
                   >
                     <div className="flex items-center gap-2">
-                      {tr.passed ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
-                      <span>Case {idx + 1}: input {tr.input}</span>
+                      {tr.passed ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <XCircle className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>
+                        Case {idx + 1}: input {tr.input}
+                      </span>
                     </div>
                     <div className="text-[11px] text-text-secondary">
                       {tr.passed ? (
                         <span>Expected & got: {tr.expected}</span>
                       ) : (
-                        <span>Expected: {tr.expected} | Got: {tr.actual || tr.error}</span>
+                        <span>
+                          Expected: {tr.expected} | Got: {tr.actual || tr.error}
+                        </span>
                       )}
                     </div>
                   </div>
@@ -692,4 +677,3 @@ function Terminal(props: any) {
     </svg>
   );
 }
-

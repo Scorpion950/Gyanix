@@ -18,49 +18,36 @@
 @tailwind utilities;
 
 /* ─── Design Tokens (CSS Custom Properties) ─────────────────────────────── */
-/* Shared workspace tokens: a warm, pastel-neutral canvas with confident cobalt actions. */
+/* Warm workspace surfaces and accessible accents. */
 @layer base {
   :root {
     color-scheme: light;
     /* Surfaces — Soft Off-White Light Theme (Calm & Non-glaring, eye-strain free) */
-    --background: 245 27% 97%;
-    /* #F0F3F7 - Soft warm off-white */
+    --background: 37 44% 96%;
     --surface: 0 0% 100%;
-    /* #F8FAFC - Calm non-glaring off-white */
-    --surface-raised: 242 33% 99%;
-    /* #FAFCFF */
-    --surface-subtle: 235 42% 96%;
-    /* #E4E8F0 */
-    --border: 231 28% 89%;
-    /* #CFD6E2 */
+    --surface-raised: 38 75% 98%;
+    --surface-subtle: 35 41% 92%;
+    --border: 31 31% 87%;
 
     /* Text */
-    --text: 232 24% 16%;
-    /* #0F172A */
-    --text-secondary: 226 13% 40%;
-    /* #435064 */
-    --text-muted: 226 12% 44%;
-    /* #5F6E83 */
+    --text: 30 10% 12%;
+    --text-secondary: 30 9% 40%;
+    --text-muted: 30 11% 41%;
 
-    /* Primary (blue) */
-    --primary: 232 58% 52%;
-    /* #2563EB */
+    /* Primary */
+    --primary: 18 75% 40%;
     --primary-foreground: 0 0% 100%;
 
-    /* AI (violet) */
-    --ai: 261 62% 56%;
-    /* #7C3AED */
+    /* AI */
+    --ai: 22 43% 38%;
     --ai-foreground: 0 0% 100%;
 
     /* Status */
     --success: 151 73% 27%;
-    /* #16A34A */
     --success-foreground: 0 0% 100%;
     --warning: 38 92% 50%;
-    /* #D97706 */
     --warning-foreground: 0 0% 100%;
     --danger: 0 72% 45%;
-    /* #DC2626 */
     --danger-foreground: 0 0% 100%;
 
     /* Shared accents for showcase panels and status surfaces */
@@ -70,7 +57,7 @@
     --study-panel-progress: color-mix(in hsl, hsl(var(--background)), hsl(var(--warning)) 7%);
 
     /* Progress metrics */
-    --progress-learning: 221 83% 53%;
+    --progress-learning: 18 75% 40%;
     --progress-knowledge: 173 80% 40%;
     --progress-practical: 24 95% 53%;
 
@@ -82,57 +69,44 @@
     --ring-offset: 2px;
 
     /* Radius */
-    --radius-control: 0.75rem;
-    --radius-card: 1.25rem;
-    --radius-modal: 1.5rem;
+    --radius-control: 0.55rem;
+    --radius-card: 0.75rem;
+    --radius-modal: 1rem;
   }
 
   /* ─── Dark Mode Tokens ─────────────────────────────────── */
   .dark {
     color-scheme: dark;
     /* Surfaces — calm Notion+Discord dark palette */
-    --background: 222 32% 7%;
-    /* #0B0E14 */
-    --surface: 222 30% 11%;
-    /* #121723 */
-    --surface-raised: 222 28% 15%;
-    /* #182030 */
-    --surface-subtle: 222 26% 17%;
-    /* #1B2231 */
-    --border: 222 24% 20%;
-    /* #232B3B */
+    --background: 30 6% 7%;
+    --surface: 30 8% 10%;
+    --surface-raised: 30 9% 13%;
+    --surface-subtle: 30 10% 16%;
+    --border: 30 8% 19%;
 
     /* Text */
-    --text: 220 30% 93%;
-    /* #E8ECF4 */
-    --text-secondary: 220 20% 71%;
-    /* #A6AFC3 */
-    --text-muted: 220 16% 59%;
-    /* #8089A0 */
+    --text: 36 26% 93%;
+    --text-secondary: 30 10% 62%;
+    --text-muted: 30 12% 61%;
 
     /* Primary */
-    --primary: 221 100% 68%;
-    /* #5B8DFF */
-    --primary-foreground: 222 32% 7%;
+    --primary: 23 86% 62%;
+    --primary-foreground: 30 6% 7%;
 
-    /* AI (violet) */
-    --ai: 265 83% 76%;
-    /* #A78BFA */
-    --ai-foreground: 222 32% 7%;
+    /* AI */
+    --ai: 30 75% 67%;
+    --ai-foreground: 30 6% 7%;
 
     /* Status */
     --success: 142 69% 58%;
-    /* #4ADE80 */
-    --success-foreground: 222 32% 7%;
+    --success-foreground: 30 6% 7%;
     --warning: 48 96% 56%;
-    /* #FBBF24 */
-    --warning-foreground: 222 32% 7%;
+    --warning-foreground: 30 6% 7%;
     --danger: 0 91% 71%;
-    /* #F87171 */
-    --danger-foreground: 222 32% 7%;
+    --danger-foreground: 30 6% 7%;
 
     /* Progress metrics */
-    --progress-learning: 221 100% 68%;
+    --progress-learning: 23 86% 62%;
     --progress-knowledge: 172 76% 51%;
     --progress-practical: 20 97% 61%;
 
@@ -241,7 +215,7 @@
   .dark textarea:-webkit-autofill,
   .dark textarea:-webkit-autofill:hover,
   .dark textarea:-webkit-autofill:focus {
-    -webkit-text-fill-color: #E8ECF4;
+    -webkit-text-fill-color: #e8ecf4;
     -webkit-box-shadow: 0 0 0px 1000px #121723 inset;
     transition: background-color 5000s ease-in-out 0s;
   }
@@ -311,7 +285,6 @@
 
 /* ─── Utility Classes ────────────────────────────────────────────────────── */
 @layer utilities {
-
   /* Skip to content link (accessibility) */
   .skip-nav {
     @apply sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50;
@@ -383,7 +356,6 @@
 
 /* ─── Reduced Motion ────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
-
   *,
   *::before,
   *::after {
@@ -395,14 +367,14 @@
 
 /* ─── Global Selection & Console Terminal Contrast ──────────────────────── */
 ::selection {
-  background-color: #2563EB;
-  color: #FFFFFF;
+  background-color: #2563eb;
+  color: #ffffff;
 }
 
 pre::selection,
 code::selection,
 .bg-\[\#0B0E14\] *::selection,
 .bg-\[\#0B0E14\]::selection {
-  background-color: #2563EB !important;
-  color: #FFFFFF !important;
+  background-color: #2563eb !important;
+  color: #ffffff !important;
 }

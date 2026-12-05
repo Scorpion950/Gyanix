@@ -1,250 +1,134 @@
-import { supabaseAdmin } from '../config/supabase.js';
+import { createUserClient, supabaseAdmin } from '../config/supabase.js';
+import { assertDb, visibleRecord } from './database.js';
 import type { SendMessageInput } from '@gyanix/shared';
+import { randomUUID } from 'node:crypto';
+
+type Client = ReturnType<typeof createUserClient>;
 
 export const messagingService = {
-  /**
-   * List conversations for user with participant details and latest message
-   */
-  async listConversations(userId: string) {
-    // 1. Get conversation IDs for user
-    const { data: myParticipations, error: pErr } = await supabaseAdmin
-      .from('conversation_participants')
-      .select('conversation_id, last_read_at')
-      .eq('user_id', userId);
+  async listConversations(db: Client) {
+    const { data, error } = await db.rpc('conversation_overview');
+    assertDb(error);
+    return data ?? [];
+  },
 
-    if (pErr) throw new Error(pErr.message);
-    if (!myParticipations || myParticipations.length === 0) return [];
+  async getOrCreateDM(userId: string, target: string) {
+    const { data, error } = await supabaseAdmin.rpc('open_direct_conversation', {
+      actor: userId,
+      target,
+    });
+    return { conversationId: visibleRecord(data, error, 'Conversation') };
+  },
 
-    const convIds = myParticipations.map((p) => p.conversation_id);
+  async createGroup(userId: string, name: string, members: string[]) {
+    const { data, error } = await supabaseAdmin.rpc('open_group_conversation', {
+      actor: userId,
+      name,
+      members,
+    });
+    return { id: visibleRecord(data, error, 'Conversation') };
+  },
 
-    // 2. Fetch conversations
-    const { data: conversations, error: cErr } = await supabaseAdmin
+  async listMessages(db: Client, conversationId: string, limit: number, before?: string) {
+    const { data: conversation, error: accessError } = await db
       .from('conversations')
+      .select('id')
+      .eq('id', conversationId)
+      .maybeSingle();
+    visibleRecord(conversation, accessError, 'Conversation');
+    let query = db
+      .from('messages')
       .select('*')
-      .in('id', convIds)
-      .order('updated_at', { ascending: false });
-
-    if (cErr) throw new Error(cErr.message);
-
-    // 3. Fetch participants for these conversations
-    const { data: allParticipants } = await supabaseAdmin
-      .from('conversation_participants')
-      .select(
-        `
-        conversation_id, user_id, role,
-        profiles:user_id (id, username, display_name, avatar_url)
-      `
-      )
-      .in('conversation_id', convIds);
-
-    // 4. Fetch latest message for each conversation
-    const result: any[] = [];
-    for (const conv of conversations || []) {
-      const parts = (allParticipants || []).filter((p) => p.conversation_id === conv.id);
-      const otherParts = parts.filter((p) => p.user_id !== userId);
-
-      const { data: latestMsg } = await supabaseAdmin
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(limit);
+    if (before) {
+      const { data, error } = await db
         .from('messages')
-        .select('id, content, created_at, sender_id')
-        .eq('conversation_id', conv.id)
-        .order('created_at', { ascending: false })
-        .limit(1)
+        .select('created_at,id')
+        .eq('id', before)
+        .eq('conversation_id', conversationId)
         .maybeSingle();
-
-      result.push({
-        ...conv,
-        participants: parts.map((p: any) => p.profiles),
-        otherUser: conv.type === 'direct' ? otherParts[0]?.profiles : null,
-        latestMessage: latestMsg || null,
-      });
+      const cursor = visibleRecord(data, error, 'Message');
+      query = query.or(
+        `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
+      );
     }
-
-    return result;
+    const { data, error } = await query;
+    assertDb(error);
+    return data ?? [];
   },
 
-  /**
-   * Get or create Direct Message conversation between two users
-   */
-  async getOrCreateDM(userId: string, targetUserId: string) {
-    if (userId === targetUserId) {
-      throw new Error('Cannot start a direct message with yourself');
+  async sendMessage(db: Client, userId: string, input: SendMessageInput) {
+    if (input.lectureItemId) {
+      const { data, error } = await db
+        .from('path_items')
+        .select('id')
+        .eq('id', input.lectureItemId)
+        .maybeSingle();
+      visibleRecord(data, error, 'Lecture');
     }
+    const { data, error } = await supabaseAdmin.rpc('send_conversation_message', {
+      actor: userId,
+      room: input.conversationId,
+      client_id: input.requestId ?? randomUUID(),
+      message: input.content,
+      snippet: input.codeSnippet ?? null,
+      lecture: input.lectureItemId ?? null,
+      seconds: input.timestampSeconds ?? null,
+    });
+    return visibleRecord(data, error, 'Message');
+  },
 
-    // Check if target user is blocked
-    const { data: blocked } = await supabaseAdmin
-      .from('social_relationships')
-      .select('status')
-      .or(`and(source_user_id.eq.${userId},target_user_id.eq.${targetUserId}),and(source_user_id.eq.${targetUserId},target_user_id.eq.${userId})`)
-      .eq('status', 'blocked')
+  async markRead(db: Client, userId: string, conversationId: string, messageId: string) {
+    const { data, error } = await db
+      .from('messages')
+      .select('created_at')
+      .eq('id', messageId)
+      .eq('conversation_id', conversationId)
       .maybeSingle();
-
-    if (blocked) {
-      throw new Error('Cannot message this user due to privacy preferences');
-    }
-
-    // Check for existing direct conversation between both users
-    const { data: user1Convs } = await supabaseAdmin
+    const message = visibleRecord(data, error, 'Message');
+    const updated = await supabaseAdmin
       .from('conversation_participants')
-      .select('conversation_id')
-      .eq('user_id', userId);
-
-    if (user1Convs && user1Convs.length > 0) {
-      const cIds = user1Convs.map((c) => c.conversation_id);
-      const { data: matched } = await supabaseAdmin
-        .from('conversation_participants')
-        .select('conversation_id, conversations!inner(type)')
-        .eq('user_id', targetUserId)
-        .eq('conversations.type', 'direct')
-        .in('conversation_id', cIds)
-        .maybeSingle();
-
-      if (matched) {
-        return { conversationId: matched.conversation_id };
-      }
-    }
-
-    // Create new direct conversation
-    const { data: newConv, error: cErr } = await supabaseAdmin
-      .from('conversations')
-      .insert({ type: 'direct', created_by: userId })
-      .select()
-      .single();
-
-    if (cErr || !newConv) throw new Error(cErr?.message || 'Failed to create conversation');
-
-    // Add both participants
-    await supabaseAdmin.from('conversation_participants').insert([
-      { conversation_id: newConv.id, user_id: userId, role: 'admin' },
-      { conversation_id: newConv.id, user_id: targetUserId, role: 'member' },
-    ]);
-
-    return { conversationId: newConv.id };
-  },
-
-  /**
-   * Create Study Group chat
-   */
-  async createGroup(userId: string, title: string, participantIds: string[]) {
-    const { data: newConv, error: cErr } = await supabaseAdmin
-      .from('conversations')
-      .insert({ type: 'group', title, created_by: userId })
-      .select()
-      .single();
-
-    if (cErr || !newConv) throw new Error(cErr?.message || 'Failed to create group');
-
-    const participants = [
-      { conversation_id: newConv.id, user_id: userId, role: 'admin' },
-      ...participantIds.map((pId) => ({
-        conversation_id: newConv.id,
-        user_id: pId,
-        role: 'member',
-      })),
-    ];
-
-    await supabaseAdmin.from('conversation_participants').insert(participants);
-    return newConv;
-  },
-
-  /**
-   * List messages in a conversation
-   */
-  async listMessages(conversationId: string, userId: string, limit = 50, offset = 0) {
-    // Verify participant
-    const { data: isPart } = await supabaseAdmin
-      .from('conversation_participants')
-      .select('id')
+      .update({ last_read_at: message.created_at })
       .eq('conversation_id', conversationId)
       .eq('user_id', userId)
-      .maybeSingle();
-
-    if (!isPart) throw new Error('Not a participant in this conversation');
-
-    const { data: messages, error } = await supabaseAdmin
-      .from('messages')
-      .select(
-        `
-        id, conversation_id, sender_id, content, code_snippet, lecture_item_id,
-        timestamp_seconds, is_pinned, created_at,
-        profiles:sender_id (id, username, display_name, avatar_url)
-      `
-      )
-      .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: true })
-      .range(offset, offset + limit - 1);
-
-    if (error) throw new Error(error.message);
-
-    return (messages || []).map((m: any) => ({
-      ...m,
-      sender: m.profiles,
-    }));
+      .lt('last_read_at', message.created_at);
+    assertDb(updated.error);
+    return null;
   },
 
-  /**
-   * Send a message
-   */
-  async sendMessage(userId: string, input: SendMessageInput) {
-    // Verify participant
-    const { data: isPart } = await supabaseAdmin
-      .from('conversation_participants')
-      .select('id')
-      .eq('conversation_id', input.conversationId)
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    if (!isPart) throw new Error('Not a participant in this conversation');
-
-    const { data, error } = await supabaseAdmin
+  async togglePin(db: Client, messageId: string) {
+    const { data, error } = await db
       .from('messages')
-      .insert({
-        conversation_id: input.conversationId,
-        sender_id: userId,
-        content: input.content,
-        code_snippet: input.codeSnippet || null,
-        lecture_item_id: input.lectureItemId || null,
-        timestamp_seconds: input.timestampSeconds || null,
-      })
-      .select(
-        `
-        *,
-        profiles:sender_id (id, username, display_name, avatar_url)
-      `
-      )
-      .single();
-
-    if (error) throw new Error(error.message);
-
-    // Update conversation updated_at
-    await supabaseAdmin
-      .from('conversations')
-      .update({ updated_at: new Date().toISOString() })
-      .eq('id', input.conversationId);
-
-    return { ...data, sender: data.profiles };
-  },
-
-  /**
-   * Pin / Unpin message
-   */
-  async togglePin(userId: string, messageId: string) {
-    const { data: msg } = await supabaseAdmin
-      .from('messages')
-      .select('is_pinned, conversation_id')
+      .select('is_pinned')
       .eq('id', messageId)
-      .single();
-
-    if (!msg) throw new Error('Message not found');
-
-    const { data, error } = await supabaseAdmin
+      .maybeSingle();
+    const message = visibleRecord(data, error, 'Message');
+    const updated = await supabaseAdmin
       .from('messages')
-      .update({ is_pinned: !msg.is_pinned })
+      .update({ is_pinned: !message.is_pinned })
       .eq('id', messageId)
       .select()
-      .single();
+      .maybeSingle();
+    return visibleRecord(updated.data, updated.error, 'Message');
+  },
 
-    if (error) throw new Error(error.message);
-    return data;
+  async report(db: Client, userId: string, messageId: string, reason: string) {
+    const { data, error } = await db
+      .from('messages')
+      .select('id')
+      .eq('id', messageId)
+      .maybeSingle();
+    visibleRecord(data, error, 'Message');
+    const result = await supabaseAdmin
+      .from('message_reports')
+      .upsert(
+        { message_id: messageId, reporter_id: userId, reason },
+        { onConflict: 'message_id,reporter_id', ignoreDuplicates: true },
+      );
+    assertDb(result.error);
+    return null;
   },
 };
-

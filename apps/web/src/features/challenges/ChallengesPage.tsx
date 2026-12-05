@@ -34,6 +34,10 @@ interface Challenge {
   category: string;
   participant_count: number;
   learning_path_title?: string;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  rules?: string | null;
+  goal?: string | null;
   participation?: {
     id: string;
     current_day: number;
@@ -53,6 +57,8 @@ interface Participant {
   joinedAt: string;
 }
 
+const apiRoot = (import.meta.env['VITE_API_URL'] || '/api').replace(/\/$/, '');
+
 export function ChallengesPage() {
   const { session } = useAuthStore();
   const [challenges, setChallenges] = useState<Challenge[]>([]);
@@ -71,7 +77,11 @@ export function ChallengesPage() {
   const [formDescription, setFormDescription] = useState('');
   const [formDuration, setFormDuration] = useState(14);
   const [formCategory, setFormCategory] = useState('Algorithms');
-  const [formPathTitle, setFormPathTitle] = useState('Systems Architecture & Algorithms');
+  const [formPathTitle, setFormPathTitle] = useState('');
+  const [formStart, setFormStart] = useState('');
+  const [formEnd, setFormEnd] = useState('');
+  const [formRules, setFormRules] = useState('');
+  const [formGoal, setFormGoal] = useState('');
   const [isSubmittingForm, setIsSubmittingForm] = useState(false);
 
   // Participants modal
@@ -85,10 +95,8 @@ export function ChallengesPage() {
 
   const loadChallenges = async () => {
     try {
-      const res = await fetch('/api/challenges', {
-        headers: session?.access_token
-          ? { Authorization: `Bearer ${session.access_token}` }
-          : {},
+      const res = await fetch(`${apiRoot}/challenges`, {
+        headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {},
       });
       const data = await res.json();
       if (data.success && data.data) {
@@ -107,7 +115,11 @@ export function ChallengesPage() {
     setFormDescription('');
     setFormDuration(14);
     setFormCategory('Algorithms');
-    setFormPathTitle('Systems Architecture & Algorithms');
+    setFormPathTitle('');
+    setFormStart('');
+    setFormEnd('');
+    setFormRules('');
+    setFormGoal('');
     setShowCreateModal(true);
   };
 
@@ -117,7 +129,11 @@ export function ChallengesPage() {
     setFormDescription(ch.description);
     setFormDuration(ch.duration_days);
     setFormCategory(ch.category || 'Algorithms');
-    setFormPathTitle(ch.learning_path_title || 'Systems Architecture & Algorithms');
+    setFormPathTitle(ch.learning_path_title || '');
+    setFormStart(localDate(ch.starts_at));
+    setFormEnd(localDate(ch.ends_at));
+    setFormRules(ch.rules || '');
+    setFormGoal(ch.goal || '');
     setShowCreateModal(true);
   };
 
@@ -127,7 +143,9 @@ export function ChallengesPage() {
 
     setIsSubmittingForm(true);
     try {
-      const url = editingChallenge ? `/api/challenges/${editingChallenge.id}` : '/api/challenges';
+      const url = editingChallenge
+        ? `${apiRoot}/challenges/${editingChallenge.id}`
+        : `${apiRoot}/challenges`;
       const method = editingChallenge ? 'PATCH' : 'POST';
 
       const res = await fetch(url, {
@@ -141,16 +159,22 @@ export function ChallengesPage() {
           description: formDescription.trim(),
           durationDays: Number(formDuration),
           category: formCategory,
-          learningPathTitle: formPathTitle.trim(),
+          learningPathTitle: formPathTitle.trim() || null,
+          startsAt: formStart ? new Date(formStart).toISOString() : null,
+          endsAt: formEnd ? new Date(formEnd).toISOString() : null,
+          rules: formRules.trim() || null,
+          goal: formGoal.trim() || null,
         }),
       });
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to save challenge');
+        throw new Error(data.error?.message || data.error || 'Failed to save challenge');
       }
 
-      toast.success(editingChallenge ? 'Challenge updated successfully!' : 'New challenge created!');
+      toast.success(
+        editingChallenge ? 'Challenge updated successfully!' : 'New challenge created!',
+      );
       setShowCreateModal(false);
       loadChallenges();
     } catch (err: any) {
@@ -163,13 +187,13 @@ export function ChallengesPage() {
   const handleDeleteChallenge = async (ch: Challenge) => {
     if (!window.confirm(`Are you sure you want to delete challenge "${ch.title}"?`)) return;
     try {
-      const res = await fetch(`/api/challenges/${ch.id}`, {
+      const res = await fetch(`${apiRoot}/challenges/${ch.id}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${session?.access_token}` },
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to delete challenge');
+        throw new Error(data.error?.message || data.error || 'Failed to delete challenge');
       }
       toast.success('Challenge deleted successfully');
       setChallenges((prev) => prev.filter((c) => c.id !== ch.id));
@@ -181,8 +205,11 @@ export function ChallengesPage() {
   const handleViewParticipants = async (ch: Challenge) => {
     setInspectingChallenge(ch);
     setLoadingParticipants(true);
+    setParticipants([]);
     try {
-      const res = await fetch(`/api/challenges/${ch.id}/participants`);
+      const res = await fetch(`${apiRoot}/challenges/${ch.id}/participants`, {
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      });
       const data = await res.json();
       if (data.success && data.data) {
         setParticipants(data.data);
@@ -196,7 +223,7 @@ export function ChallengesPage() {
 
   const handleJoin = async (challengeId: string) => {
     try {
-      const res = await fetch('/api/challenges/join', {
+      const res = await fetch(`${apiRoot}/challenges/join`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -228,7 +255,7 @@ export function ChallengesPage() {
 
     setIsLogging(true);
     try {
-      const res = await fetch('/api/challenges/log', {
+      const res = await fetch(`${apiRoot}/challenges/log`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -244,13 +271,15 @@ export function ChallengesPage() {
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to submit log');
+        throw new Error(data.error?.message || data.error || 'Failed to submit log');
       }
 
       if (data.data?.isCompleted) {
         toast.success('🎉 Incredible work! You completed this challenge sprint!');
       } else {
-        toast.success(`Day ${activeChallenge.participation.current_day} logged! Keep your streak strong.`);
+        toast.success(
+          `Day ${activeChallenge.participation.current_day} logged! Keep your streak strong.`,
+        );
       }
 
       setActiveChallenge(null);
@@ -289,7 +318,8 @@ export function ChallengesPage() {
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-text">Engineering Challenges</h1>
           <p className="text-sm text-text-secondary">
-            Structured daily accountability sprints. Code every day, track peers, and follow dedicated learning paths.
+            Structured daily accountability sprints. Code every day, track peers, and follow
+            dedicated learning paths.
           </p>
         </div>
 
@@ -361,6 +391,21 @@ export function ChallengesPage() {
                   <div>
                     <h3 className="text-base font-bold text-text mb-1">{ch.title}</h3>
                     <p className="text-xs text-text-secondary line-clamp-2">{ch.description}</p>
+                    {(ch.starts_at || ch.ends_at) && (
+                      <p className="text-sm text-text-muted">
+                        {ch.starts_at
+                          ? `Starts ${new Date(ch.starts_at).toLocaleDateString()}`
+                          : ''}
+                        {ch.ends_at ? ` ? Ends ${new Date(ch.ends_at).toLocaleDateString()}` : ''}
+                      </p>
+                    )}
+                    {(ch.rules || ch.goal) && (
+                      <details className="text-sm">
+                        <summary className="cursor-pointer text-primary">Goals and rules</summary>
+                        {ch.goal && <p>{ch.goal}</p>}
+                        {ch.rules && <p className="whitespace-pre-wrap">{ch.rules}</p>}
+                      </details>
+                    )}
                   </div>
 
                   {ch.learning_path_title && (
@@ -388,7 +433,9 @@ export function ChallengesPage() {
                     <div className="space-y-1.5 pt-2 border-t border-border">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-text">
-                          {part.is_completed ? 'Completed 🎉' : `Day ${part.current_day} of ${ch.duration_days}`}
+                          {part.is_completed
+                            ? 'Completed 🎉'
+                            : `Day ${part.current_day} of ${ch.duration_days}`}
                         </span>
                         <span className="font-mono text-text-secondary">{progressPercent}%</span>
                       </div>
@@ -412,7 +459,12 @@ export function ChallengesPage() {
                       Join Sprint ({ch.participant_count} enrolled)
                     </Button>
                   ) : part.is_completed ? (
-                    <Button variant="outline" size="sm" disabled className="w-full text-xs text-success">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled
+                      className="w-full text-xs text-success"
+                    >
                       <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
                       Completed
                     </Button>
@@ -422,7 +474,8 @@ export function ChallengesPage() {
                       size="sm"
                       className="w-full text-xs bg-primary text-white"
                     >
-                      Log Day {part.current_day} Progress <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
+                      Log Day {part.current_day} Progress{' '}
+                      <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
                     </Button>
                   )}
 
@@ -442,98 +495,135 @@ export function ChallengesPage() {
       {/* Modal: Create or Edit Challenge */}
       <Modal isOpen={showCreateModal} onClose={() => setShowCreateModal(false)}>
         <div className="w-full max-w-lg p-6 rounded-2xl border border-border bg-surface-raised space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="text-base font-bold text-text">
-                {editingChallenge ? 'Edit Challenge' : 'Create New Challenge'}
-              </h3>
-              <button
-                onClick={() => setShowCreateModal(false)}
-                className="text-text-muted hover:text-text"
-              >
-                ✕
-              </button>
+          <div className="flex items-center justify-between border-b border-border pb-3">
+            <h3 className="text-base font-bold text-text">
+              {editingChallenge ? 'Edit Challenge' : 'Create New Challenge'}
+            </h3>
+            <button
+              onClick={() => setShowCreateModal(false)}
+              className="text-text-muted hover:text-text"
+            >
+              ✕
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveChallenge} className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-text-secondary">Challenge Title *</label>
+              <Input
+                placeholder="e.g. 21 Days of Modern Rust & Concurrency"
+                value={formTitle}
+                onChange={(e) => setFormTitle(e.target.value)}
+                required
+              />
             </div>
 
-            <form onSubmit={handleSaveChallenge} className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-text-secondary">Description *</label>
+              <textarea
+                rows={3}
+                placeholder="What is the daily commitment and learning goals?"
+                value={formDescription}
+                onChange={(e) => setFormDescription(e.target.value)}
+                className="w-full p-2.5 rounded-lg border border-border bg-surface text-xs text-text focus:outline-none focus:ring-1 focus:ring-primary"
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-text-secondary">Challenge Title *</label>
+                <label className="text-xs font-semibold text-text-secondary">Duration (Days)</label>
                 <Input
-                  placeholder="e.g. 21 Days of Modern Rust & Concurrency"
-                  value={formTitle}
-                  onChange={(e) => setFormTitle(e.target.value)}
+                  type="number"
+                  min={3}
+                  max={100}
+                  value={formDuration}
+                  onChange={(e) => setFormDuration(Number(e.target.value))}
                   required
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-text-secondary">Description *</label>
-                <textarea
-                  rows={3}
-                  placeholder="What is the daily commitment and learning goals?"
-                  value={formDescription}
-                  onChange={(e) => setFormDescription(e.target.value)}
-                  className="w-full p-2.5 rounded-lg border border-border bg-surface text-xs text-text focus:outline-none focus:ring-1 focus:ring-primary"
-                  required
-                />
+                <label className="text-xs font-semibold text-text-secondary">Category</label>
+                <select
+                  value={formCategory}
+                  onChange={(e) => setFormCategory(e.target.value)}
+                  className="w-full h-10 px-3 rounded-control text-xs border border-border bg-surface text-text focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  <option value="Algorithms">Algorithms & DSA</option>
+                  <option value="Backend">Backend & Systems</option>
+                  <option value="Frontend">Frontend & UI</option>
+                  <option value="DevOps">Cloud & DevOps</option>
+                  <option value="AI">AI & Machine Learning</option>
+                </select>
               </div>
+            </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-text-secondary">Duration (Days)</label>
-                  <Input
-                    type="number"
-                    min={3}
-                    max={100}
-                    value={formDuration}
-                    onChange={(e) => setFormDuration(Number(e.target.value))}
-                    required
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-text-secondary">Category</label>
-                  <select
-                    value={formCategory}
-                    onChange={(e) => setFormCategory(e.target.value)}
-                    className="w-full h-10 px-3 rounded-control text-xs border border-border bg-surface text-text focus:outline-none focus:ring-1 focus:ring-primary"
-                  >
-                    <option value="Algorithms">Algorithms & DSA</option>
-                    <option value="Backend">Backend & Systems</option>
-                    <option value="Frontend">Frontend & UI</option>
-                    <option value="DevOps">Cloud & DevOps</option>
-                    <option value="AI">AI & Machine Learning</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-text-secondary">Linked Curriculum / Learning Path</label>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-text-secondary">
+                Linked Curriculum / Learning Path
+              </label>
+              <Input
+                placeholder="e.g. Full-Stack & Systems Architecture"
+                value={formPathTitle}
+                onChange={(e) => setFormPathTitle(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="grid gap-1">
+                Start date
                 <Input
-                  placeholder="e.g. Full-Stack & Systems Architecture"
-                  value={formPathTitle}
-                  onChange={(e) => setFormPathTitle(e.target.value)}
+                  type="datetime-local"
+                  value={formStart}
+                  onChange={(e) => setFormStart(e.target.value)}
                 />
-              </div>
+              </label>
+              <label className="grid gap-1">
+                End date
+                <Input
+                  type="datetime-local"
+                  value={formEnd}
+                  onChange={(e) => setFormEnd(e.target.value)}
+                />
+              </label>
+            </div>
+            <label className="grid gap-1">
+              Goal
+              <Input
+                maxLength={1000}
+                value={formGoal}
+                onChange={(e) => setFormGoal(e.target.value)}
+              />
+            </label>
+            <label className="grid gap-1">
+              Participation rules
+              <textarea
+                className="workspace-textarea min-h-20"
+                maxLength={2000}
+                value={formRules}
+                onChange={(e) => setFormRules(e.target.value)}
+              />
+            </label>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-border">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowCreateModal(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={isSubmittingForm || !formTitle.trim()}
-                  className="bg-primary text-white"
-                >
-                  {editingChallenge ? 'Save Changes' : 'Create Sprint'}
-                </Button>
-              </div>
-            </form>
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowCreateModal(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isSubmittingForm || !formTitle.trim()}
+                className="bg-primary text-white"
+              >
+                {editingChallenge ? 'Save Changes' : 'Create Sprint'}
+              </Button>
+            </div>
+          </form>
         </div>
       </Modal>
 
@@ -565,7 +655,9 @@ export function ChallengesPage() {
                   <Loader2 className="w-5 h-5 animate-spin text-primary" />
                 </div>
               ) : participants.length === 0 ? (
-                <p className="text-xs text-text-muted text-center py-6">No participants enrolled yet.</p>
+                <p className="text-xs text-text-muted text-center py-6">
+                  No participants enrolled yet.
+                </p>
               ) : (
                 participants.map((p) => (
                   <div
@@ -600,11 +692,7 @@ export function ChallengesPage() {
             </div>
 
             <div className="pt-2 border-t border-border flex justify-end">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setInspectingChallenge(null)}
-              >
+              <Button variant="outline" size="sm" onClick={() => setInspectingChallenge(null)}>
                 Close
               </Button>
             </div>
@@ -618,7 +706,8 @@ export function ChallengesPage() {
           <div className="w-full max-w-md p-6 rounded-2xl border border-border bg-surface-raised space-y-4 shadow-xl">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <h3 className="text-base font-bold text-text">
-                Log Day {activeChallenge.participation.current_day} of {activeChallenge.duration_days}
+                Log Day {activeChallenge.participation.current_day} of{' '}
+                {activeChallenge.duration_days}
               </h3>
               <button
                 onClick={() => setActiveChallenge(null)}
@@ -678,4 +767,10 @@ export function ChallengesPage() {
       </Modal>
     </div>
   );
+}
+
+function localDate(value?: string | null) {
+  if (!value) return '';
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }

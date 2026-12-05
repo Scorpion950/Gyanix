@@ -1,5 +1,20 @@
 import { useState, useRef, useEffect } from 'react';
-import { Search, Plus, Menu, FileText, BookOpen, Sparkles, ClipboardCheck, FolderKanban, BarChart3, Play, Pause, RotateCcw, Timer, LogOut } from 'lucide-react';
+import {
+  Search,
+  Plus,
+  Menu,
+  FileText,
+  BookOpen,
+  Sparkles,
+  ClipboardCheck,
+  FolderKanban,
+  BarChart3,
+  Play,
+  Pause,
+  RotateCcw,
+  Timer,
+  LogOut,
+} from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { useUIStore } from '@/stores/uiStore.ts';
 import { usePomodoroStore } from '@/stores/pomodoroStore.ts';
@@ -12,7 +27,7 @@ import { useNavigate, Link } from 'react-router-dom';
 
 export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
   const session = useAuthStore((state) => state.session);
-  const { setMobileMenuOpen } = useUIStore();
+  const { setMobileMenuOpen, mobileMenuOpen } = useUIStore();
   const navigate = useNavigate();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const quickAddRef = useRef<HTMLDivElement>(null);
@@ -27,7 +42,15 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
   }
 
   // Global Pomodoro Timer state
-  const { isRunning, timeLeft, tick, externalSession, activeProblemTitle, togglePlayPause, resetTimer } = usePomodoroStore();
+  const {
+    isRunning,
+    timeLeft,
+    tick,
+    externalSession,
+    activeProblemTitle,
+    togglePlayPause,
+    resetTimer,
+  } = usePomodoroStore();
 
   useEffect(() => {
     if (!isRunning) return;
@@ -54,17 +77,51 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
 
   const quickActions = [
     { label: 'New Note', icon: FileText, to: '/notes', desc: 'Capture code snippets or thoughts' },
-    { label: 'Create Learning Path', icon: BookOpen, to: '/learning', desc: 'Curate a structured course or playlist' },
-    { label: 'Generate AI Roadmap', icon: Sparkles, to: '/roadmaps', desc: 'Synthesize custom syllabus & videos' },
-    { label: 'Take Assessment', icon: ClipboardCheck, to: '/assessments', desc: 'Test competency in any topic' },
-    { label: 'Showcase Project', icon: FolderKanban, to: '/projects', desc: 'Share your repository or demo' },
-    { label: 'Log Practice Problem', icon: BarChart3, to: '/practice', desc: 'Record solved DSA or SQL problems' },
+    {
+      label: 'Create Learning Path',
+      icon: BookOpen,
+      to: '/learning',
+      desc: 'Curate a structured course or playlist',
+    },
+    {
+      label: 'Generate AI Roadmap',
+      icon: Sparkles,
+      to: '/roadmaps',
+      desc: 'Synthesize custom syllabus & videos',
+    },
+    {
+      label: 'Take Assessment',
+      icon: ClipboardCheck,
+      to: '/assessments',
+      desc: 'Test competency in any topic',
+    },
+    {
+      label: 'Showcase Project',
+      icon: FolderKanban,
+      to: '/projects',
+      desc: 'Share your repository or demo',
+    },
+    {
+      label: 'Log Practice Problem',
+      icon: BarChart3,
+      to: '/practice',
+      desc: 'Record solved DSA or SQL problems',
+    },
   ];
 
   return (
-    <header className={cn('workspace-topbar h-[72px] flex items-center gap-3 px-4 sm:px-6 border-b border-border/70 bg-surface flex-shrink-0 z-10', (isRunning || timeLeft < 1500) && 'workspace-timer-active')}>
+    <header
+      className={cn(
+        'workspace-topbar h-[72px] flex items-center gap-3 px-4 sm:px-6 border-b border-border/70 bg-surface flex-shrink-0 z-10',
+        (isRunning || timeLeft < 1500) && 'workspace-timer-active',
+      )}
+    >
       {/* Mobile menu button */}
       <button
+        id="workspace-menu-trigger"
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={mobileMenuOpen}
         onClick={() => setMobileMenuOpen(true)}
         className={cn(
           'lg:hidden flex items-center justify-center w-11 h-11 rounded-control',
@@ -84,8 +141,10 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
           className="flex items-center gap-2 focus:outline-none"
           title="Go to Dashboard"
         >
-          <GyanixLogoMark className="h-6 w-6 text-primary flex-shrink-0" />
-          <span className="workspace-mobile-wordmark font-heading font-semibold text-sm text-text-default">Gyanix</span>
+          <GyanixLogoMark monochrome className="h-6 w-6 text-primary flex-shrink-0" />
+          <span className="workspace-mobile-wordmark font-heading font-semibold text-sm text-text-default">
+            Gyanix
+          </span>
         </Link>
       </div>
 
@@ -103,7 +162,9 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
           aria-keyshortcuts="Control+K"
         >
           <Search size={14} strokeWidth={1.5} className="shrink-0" />
-          <span className="truncate text-text-muted">Search paths, problems, notes, roadmaps, communities...</span>
+          <span className="truncate text-text-muted">
+            Search paths, problems, notes, roadmaps, communities...
+          </span>
           <kbd className="ml-auto text-2xs font-mono px-1.5 py-0.5 rounded bg-background border border-border shrink-0">
             ⌘K
           </kbd>
@@ -132,7 +193,11 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
               className="p-1 hover:text-text-default rounded transition-colors cursor-pointer"
               title={isRunning ? 'Pause Pomodoro' : 'Resume Pomodoro'}
             >
-              {isRunning ? <Pause size={12} className="fill-current" /> : <Play size={12} className="fill-current" />}
+              {isRunning ? (
+                <Pause size={12} className="fill-current" />
+              ) : (
+                <Play size={12} className="fill-current" />
+              )}
             </button>
             <button
               onClick={resetTimer}
@@ -179,7 +244,9 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
           {quickAddOpen && (
             <div className="absolute right-0 mt-2 w-[min(18rem,calc(100vw-1.25rem))] p-2 rounded-card border border-border bg-surface shadow-popover z-50">
               <div className="px-2 py-1.5 border-b border-border mb-1">
-                <p className="text-2xs font-semibold uppercase tracking-wider text-text-muted">Create New</p>
+                <p className="text-2xs font-semibold uppercase tracking-wider text-text-muted">
+                  Create New
+                </p>
               </div>
               <div className="space-y-0.5">
                 {quickActions.map((action) => {
@@ -212,7 +279,9 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
         <NotificationBell />
 
         {/* Theme toggle */}
-        <div className="workspace-theme-action"><ThemeToggle /></div>
+        <div className="workspace-theme-action">
+          <ThemeToggle />
+        </div>
 
         {/* Profile avatar */}
         <button

@@ -39,8 +39,8 @@ export function AnalyticsPage() {
       const res = await fetch(`${apiUrl}/analytics/summary`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const json = await res.json() as any;
-      return json.data || { todayMinutes: 0, streakDays: 1, weekProgress: [], pomodorosToday: 0 };
+      const json = (await res.json()) as any;
+      return json.data || { todayMinutes: 0, streakDays: 0, weekProgress: [], pomodorosToday: 0 };
     },
     enabled: !!token,
   });
@@ -52,7 +52,7 @@ export function AnalyticsPage() {
       const res = await fetch(`${apiUrl}/analytics/achievements`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const json = await res.json() as any;
+      const json = (await res.json()) as any;
       return json.data || [];
     },
     enabled: !!token,
@@ -146,7 +146,10 @@ export function AnalyticsPage() {
                   fill="transparent"
                   strokeDasharray={2 * Math.PI * 88}
                   strokeDashoffset={
-                    2 * Math.PI * 88 * (1 - secondsLeft / (timerMode === 'focus' ? pomodoroLength * 60 : 5 * 60))
+                    2 *
+                    Math.PI *
+                    88 *
+                    (1 - secondsLeft / (timerMode === 'focus' ? pomodoroLength * 60 : 5 * 60))
                   }
                   strokeLinecap="round"
                 />
@@ -189,7 +192,9 @@ export function AnalyticsPage() {
               <Button
                 variant={isTimerRunning ? 'outline' : 'default'}
                 size="md"
-                leftIcon={isTimerRunning ? <Pause size={16} /> : <Play size={16} fill="currentColor" />}
+                leftIcon={
+                  isTimerRunning ? <Pause size={16} /> : <Play size={16} fill="currentColor" />
+                }
                 onClick={() => setIsTimerRunning((v) => !v)}
               >
                 {isTimerRunning ? 'Pause' : 'Start Focus'}
@@ -220,21 +225,27 @@ export function AnalyticsPage() {
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               <div className="p-3 rounded-control bg-surface-subtle border border-border/50">
-                <p className="text-2xs uppercase tracking-wider text-text-muted font-semibold">Active Streak</p>
+                <p className="text-2xs uppercase tracking-wider text-text-muted font-semibold">
+                  Active Streak
+                </p>
                 <p className="text-lg font-mono font-bold text-streak mt-0.5">
-                  {stats?.streakDays || 1} Days 🔥
+                  {stats?.streakDays ?? 0} Days 🔥
                 </p>
               </div>
 
               <div className="p-3 rounded-control bg-surface-subtle border border-border/50">
-                <p className="text-2xs uppercase tracking-wider text-text-muted font-semibold">Today's Study</p>
+                <p className="text-2xs uppercase tracking-wider text-text-muted font-semibold">
+                  Today's Study
+                </p>
                 <p className="text-lg font-mono font-bold text-text-default mt-0.5">
                   {stats?.todayMinutes || 0}m
                 </p>
               </div>
 
               <div className="p-3 rounded-control bg-surface-subtle border border-border/50 col-span-2 sm:col-span-1">
-                <p className="text-2xs uppercase tracking-wider text-text-muted font-semibold">Pomodoros</p>
+                <p className="text-2xs uppercase tracking-wider text-text-muted font-semibold">
+                  Pomodoros
+                </p>
                 <p className="text-lg font-mono font-bold text-primary mt-0.5">
                   {stats?.pomodorosToday || 0} blocks
                 </p>
@@ -249,7 +260,8 @@ export function AnalyticsPage() {
                 Achievements & Badges
               </h2>
               <span className="text-2xs font-mono text-text-muted">
-                {achievements.filter((a: any) => a.isUnlocked).length} / {achievements.length} unlocked
+                {achievements.filter((a: any) => a.isUnlocked).length} / {achievements.length}{' '}
+                unlocked
               </span>
             </div>
 
@@ -267,7 +279,9 @@ export function AnalyticsPage() {
                   <div
                     className={cn(
                       'w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 text-sm font-bold',
-                      ach.isUnlocked ? 'bg-primary text-primary-foreground' : 'bg-border text-text-muted',
+                      ach.isUnlocked
+                        ? 'bg-primary text-primary-foreground'
+                        : 'bg-border text-text-muted',
                     )}
                   >
                     <Award size={16} />
@@ -292,4 +306,3 @@ export function AnalyticsPage() {
     </div>
   );
 }
-

@@ -1,3 +1,4 @@
+import { apiRequest } from '@/lib/api.ts';
 import { useState, useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar.tsx';
@@ -26,6 +27,17 @@ export function AppShell() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const report = () => {
+      if (document.visibilityState === 'visible') {
+        void apiRequest('/users/presence', { method: 'POST' }).catch(() => {});
+      }
+    };
+    report();
+    const timer = window.setInterval(report, 120_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   return (
@@ -59,10 +71,7 @@ export function AppShell() {
       </div>
 
       {/* Universal Search Modal (Ctrl/Cmd + K) */}
-      <UniversalSearchModal
-        isOpen={searchOpen}
-        onClose={() => setSearchOpen(false)}
-      />
+      <UniversalSearchModal isOpen={searchOpen} onClose={() => setSearchOpen(false)} />
     </div>
   );
 }

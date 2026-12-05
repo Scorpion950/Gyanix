@@ -1,3 +1,6 @@
+import { apiRequest } from '@/lib/api.ts';
+import { CollectionImporter } from './CollectionImporter.tsx';
+import { LectureOrdering } from './LectureOrdering.tsx';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -66,6 +69,7 @@ export function LearningPathDetailView() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  const [manage, setManage] = useState<'import' | 'order' | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
 
@@ -100,14 +104,18 @@ export function LearningPathDetailView() {
   const token = session?.access_token;
 
   // Fetch full path details
-  const { data: path, isLoading, error } = useQuery({
+  const {
+    data: path,
+    isLoading,
+    error,
+  } = useQuery({
     queryKey: ['path-details', pathId],
     queryFn: async () => {
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
       const res = await fetch(`${apiUrl}/learning-paths/${pathId}`, { headers });
-      const json = await res.json() as any;
+      const json = (await res.json()) as any;
       if (!res.ok) throw new Error(json.error?.message || 'Path not found');
       return json.data;
     },
@@ -242,7 +250,7 @@ export function LearningPathDetailView() {
           customTitle: lectureCustomTitle || undefined,
         }),
       });
-      const json = await res.json() as any;
+      const json = (await res.json()) as any;
       if (!res.ok) throw new Error(json.error?.message || 'Failed to add lecture');
       return json.data;
     },
@@ -270,7 +278,7 @@ export function LearningPathDetailView() {
           title: folderTitle,
         }),
       });
-      const json = await res.json() as any;
+      const json = (await res.json()) as any;
       if (!res.ok) throw new Error(json.error?.message || 'Failed to create folder');
       return json.data;
     },
@@ -287,17 +295,20 @@ export function LearningPathDetailView() {
   const replaceVideoMutation = useMutation({
     mutationFn: async () => {
       if (!replaceTargetItemId) return;
-      const res = await fetch(`${apiUrl}/learning-paths/items/${replaceTargetItemId}/replace-video`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+      const res = await fetch(
+        `${apiUrl}/learning-paths/items/${replaceTargetItemId}/replace-video`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            newYoutubeUrl: replacementUrl,
+          }),
         },
-        body: JSON.stringify({
-          newYoutubeUrl: replacementUrl,
-        }),
-      });
-      const json = await res.json() as any;
+      );
+      const json = (await res.json()) as any;
       if (!res.ok) throw new Error(json.error?.message || 'Failed to replace video');
       return json.data;
     },
@@ -313,22 +324,12 @@ export function LearningPathDetailView() {
 
   // Toggle lecture progress directly from syllabus tree
   const toggleProgressMutation = useMutation({
-    mutationFn: async ({ itemId, status }: { itemId: string; status: LectureStatus }) => {
-      if (typeof window !== 'undefined' && pathId) {
-        const local = JSON.parse(localStorage.getItem('gyanix_progress_' + pathId) || '{}');
-        local[itemId] = { status, playback_seconds: status === 'completed' ? 1 : 0 };
-        localStorage.setItem('gyanix_progress_' + pathId, JSON.stringify(local));
-      }
-      if (!token) return;
-      await fetch(`${apiUrl}/learning-paths/items/${itemId}/progress`, {
+    mutationFn: ({ itemId, status }: { itemId: string; status: LectureStatus }) =>
+      apiRequest(`/learning-paths/items/${itemId}/progress`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({ status }),
-      });
-    },
+      }),
+    onError: (err: Error) => toast.error(err.message),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
       queryClient.invalidateQueries({ queryKey: ['recent-lecture'] });
@@ -343,7 +344,7 @@ export function LearningPathDetailView() {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const json = await res.json() as any;
+      const json = (await res.json()) as any;
       if (!res.ok) throw new Error(json.error?.message || 'Failed to duplicate path');
       return json.data;
     },
@@ -372,8 +373,8 @@ export function LearningPathDetailView() {
   const isOwner = session?.user.id === path.creator_id;
   const items: PathDetailItem[] = path.items || [];
   const folders: PathFolder[] = path.folders || [];
-  const localProgress = typeof window !== 'undefined' && pathId ? JSON.parse(localStorage.getItem('gyanix_progress_' + pathId) || '{}') : {};
-  const userProgress: Record<string, any> = { ...(path.userProgress || {}), ...localProgress };
+  const userProgress: Record<string, { status: LectureStatus; playback_seconds: number }> =
+    path.userProgress || {};
 
   // Default selection
   const selectedItem = items.find((i) => i.id === selectedItemId) || items[0] || null;
@@ -384,6 +385,43 @@ export function LearningPathDetailView() {
 
   return (
     <div className="space-y-6">
+      {isOwner && pathId && (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" onClick={() => setManage('import')}>
+            Import multiple videos
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => setManage('order')}>
+            Reorder or move lectures
+          </Button>
+        </div>
+      )}
+      <Modal isOpen={Boolean(manage)} onClose={() => setManage(null)} maxWidth="max-w-xl">
+        <div className="max-h-[85dvh] w-full space-y-4 overflow-y-auto rounded-card border border-border bg-surface p-4 sm:p-6">
+          <header className="flex items-center justify-between gap-2">
+            <h2 className="font-bold">
+              {manage === 'import' ? 'Import videos' : 'Manage lecture order'}
+            </h2>
+            <Button variant="ghost" size="sm" onClick={() => setManage(null)} aria-label="Close">
+              <X size={16} />
+            </Button>
+          </header>
+          {manage === 'import' && pathId && (
+            <CollectionImporter
+              targetId={pathId}
+              onImported={(result) => {
+                void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+                toast.success(
+                  `${result.added} imported, ${result.duplicates} duplicates and ${result.skipped} unavailable skipped.`,
+                );
+                setManage(null);
+              }}
+            />
+          )}
+          {manage === 'order' && pathId && (
+            <LectureOrdering pathId={pathId} items={items} folders={folders} />
+          )}
+        </div>
+      </Modal>
       {/* Top Breadcrumb & Actions Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <button
@@ -433,7 +471,8 @@ export function LearningPathDetailView() {
       <Card className="border border-border bg-surface p-6">
         <div className="flex flex-col md:flex-row items-start gap-5">
           {(() => {
-            const rawCover = path.cover_url && !path.cover_url.includes('unsplash.com') ? path.cover_url : null;
+            const rawCover =
+              path.cover_url && !path.cover_url.includes('unsplash.com') ? path.cover_url : null;
             const effectiveCover = rawCover || path.items?.[0]?.video?.thumbnail_url;
             if (!effectiveCover) return null;
             return (
@@ -447,11 +486,17 @@ export function LearningPathDetailView() {
             <div className="flex items-center gap-2 mb-1.5">
               <Badge variant="secondary" className="text-2xs">
                 {path.visibility === 'public' ? (
-                  <span className="flex items-center gap-1"><Globe size={10} /> Public</span>
+                  <span className="flex items-center gap-1">
+                    <Globe size={10} /> Public
+                  </span>
                 ) : path.visibility === 'friends' ? (
-                  <span className="flex items-center gap-1"><Users size={10} /> Friends</span>
+                  <span className="flex items-center gap-1">
+                    <Users size={10} /> Friends
+                  </span>
                 ) : (
-                  <span className="flex items-center gap-1"><Lock size={10} /> Private</span>
+                  <span className="flex items-center gap-1">
+                    <Lock size={10} /> Private
+                  </span>
                 )}
               </Badge>
               <span className="text-2xs text-text-muted font-mono">
@@ -572,7 +617,11 @@ export function LearningPathDetailView() {
                         </button>
                         <button
                           onClick={() => {
-                            if (window.confirm(`Delete folder "${folder.title}" and unfile its lectures?`)) {
+                            if (
+                              window.confirm(
+                                `Delete folder "${folder.title}" and unfile its lectures?`,
+                              )
+                            ) {
                               deleteFolderMutation.mutate(folder.id);
                             }
                           }}
@@ -601,7 +650,10 @@ export function LearningPathDetailView() {
                             onSelect={() => setSelectedItemId(item.id)}
                             onPlay={() => navigate(`/learning/player/${item.id}`)}
                             onToggleComplete={(targetId, nextStatus) =>
-                              toggleProgressMutation.mutate({ itemId: targetId, status: nextStatus })
+                              toggleProgressMutation.mutate({
+                                itemId: targetId,
+                                status: nextStatus,
+                              })
                             }
                             onEdit={() => {
                               setTargetItem(item);
@@ -645,9 +697,12 @@ export function LearningPathDetailView() {
                   <div className="flex items-start gap-2">
                     <AlertTriangle size={16} className="text-warning flex-shrink-0 mt-0.5" />
                     <div>
-                      <p className="text-xs font-semibold text-text-default">This video is currently unavailable</p>
+                      <p className="text-xs font-semibold text-text-default">
+                        This video is currently unavailable
+                      </p>
                       <p className="text-2xs text-text-secondary mt-0.5">
-                        The video may have been deleted or made private on YouTube. Your notes and progress are preserved.
+                        The video may have been deleted or made private on YouTube. Your notes and
+                        progress are preserved.
                       </p>
                     </div>
                   </div>
@@ -692,9 +747,10 @@ export function LearningPathDetailView() {
               <div className="mt-4">
                 <div className="flex items-center gap-2 mb-1">
                   <StatusBadge status={userProgress[selectedItem.id]?.status || 'not_started'} />
-                  {userProgress[selectedItem.id]?.playback_seconds > 0 && (
+                  {(userProgress[selectedItem.id]?.playback_seconds ?? 0) > 0 && (
                     <span className="text-2xs font-mono text-text-muted">
-                      Saved position: {formatDuration(userProgress[selectedItem.id].playback_seconds)}
+                      Saved position:{' '}
+                      {formatDuration(userProgress[selectedItem.id]?.playback_seconds ?? 0)}
                     </span>
                   )}
                 </div>
@@ -763,7 +819,9 @@ export function LearningPathDetailView() {
             </div>
 
             <div>
-              <label className="block font-medium text-text-secondary mb-1">Custom Title (Optional)</label>
+              <label className="block font-medium text-text-secondary mb-1">
+                Custom Title (Optional)
+              </label>
               <input
                 type="text"
                 placeholder="Defaults to YouTube video title"
@@ -775,7 +833,9 @@ export function LearningPathDetailView() {
 
             {folders.length > 0 && (
               <div>
-                <label className="block font-medium text-text-secondary mb-1">Folder (Optional)</label>
+                <label className="block font-medium text-text-secondary mb-1">
+                  Folder (Optional)
+                </label>
                 <select
                   value={lectureFolderId}
                   onChange={(e) => setLectureFolderId(e.target.value)}
@@ -783,7 +843,9 @@ export function LearningPathDetailView() {
                 >
                   <option value="">No folder (Root course level)</option>
                   {folders.map((f) => (
-                    <option key={f.id} value={f.id}>{f.title}</option>
+                    <option key={f.id} value={f.id}>
+                      {f.title}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -847,12 +909,15 @@ export function LearningPathDetailView() {
         <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
           <h2 className="text-lg font-heading font-bold text-text-default mb-1">Replace Video</h2>
           <p className="text-xs text-text-secondary mb-4">
-            Enter a new YouTube URL. The position, custom title, user notes, and completion progress will remain completely preserved.
+            Enter a new YouTube URL. The position, custom title, user notes, and completion progress
+            will remain completely preserved.
           </p>
 
           <div className="space-y-4 text-xs">
             <div>
-              <label className="block font-medium text-text-secondary mb-1">Replacement YouTube URL *</label>
+              <label className="block font-medium text-text-secondary mb-1">
+                Replacement YouTube URL *
+              </label>
               <input
                 type="url"
                 placeholder="https://www.youtube.com/watch?v=..."
@@ -884,7 +949,9 @@ export function LearningPathDetailView() {
       {/* Edit Course Details Modal */}
       <Modal isOpen={isEditPathOpen} onClose={() => setIsEditPathOpen(false)}>
         <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
-          <h2 className="text-lg font-heading font-bold text-text-default mb-1">Edit Course Details</h2>
+          <h2 className="text-lg font-heading font-bold text-text-default mb-1">
+            Edit Course Details
+          </h2>
           <p className="text-xs text-text-secondary mb-4">
             Update course title, description, or change visibility between private and public.
           </p>
@@ -979,10 +1046,14 @@ export function LearningPathDetailView() {
       {/* Rename Lecture Title Modal */}
       <Modal isOpen={isEditItemOpen} onClose={() => setIsEditItemOpen(false)}>
         <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
-          <h2 className="text-lg font-heading font-bold text-text-default mb-4">Edit Lecture Title</h2>
+          <h2 className="text-lg font-heading font-bold text-text-default mb-4">
+            Edit Lecture Title
+          </h2>
           <div className="space-y-4 text-xs">
             <div>
-              <label className="block font-medium text-text-secondary mb-1">Lecture Custom Title *</label>
+              <label className="block font-medium text-text-secondary mb-1">
+                Lecture Custom Title *
+              </label>
               <input
                 type="text"
                 value={editingItemTitle}
@@ -1027,7 +1098,7 @@ function LectureTreeRow({
 }: {
   item: PathDetailItem;
   isSelected: boolean;
-  progress?: { status: LectureStatus };
+  progress?: { status: LectureStatus } | undefined;
   isOwner?: boolean;
   onSelect: () => void;
   onPlay: () => void;
@@ -1062,7 +1133,12 @@ function LectureTreeRow({
             <Circle size={16} className="text-border hover:text-success flex-shrink-0" />
           )}
         </button>
-        <span className={cn('text-xs font-medium truncate', isCompleted && 'line-through text-text-muted')}>
+        <span
+          className={cn(
+            'text-xs font-medium truncate',
+            isCompleted && 'line-through text-text-muted',
+          )}
+        >
           {item.custom_title || item.video.title}
         </span>
       </div>
@@ -1074,7 +1150,7 @@ function LectureTreeRow({
           </span>
         )}
         {isOwner && (
-          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="flex items-center gap-0.5 opacity-80 hover:opacity-100 focus-within:opacity-100 transition-opacity">
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -1102,7 +1178,7 @@ function LectureTreeRow({
             e.stopPropagation();
             onPlay();
           }}
-          className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-primary transition-opacity p-1"
+          className="text-text-muted hover:text-primary transition-opacity p-1"
           aria-label="Play lecture"
         >
           <Play size={14} fill="currentColor" />
@@ -1131,16 +1207,35 @@ function StatusIcon({ status }: { status: LectureStatus }) {
 function StatusBadge({ status }: { status: LectureStatus }) {
   switch (status) {
     case 'completed':
-      return <Badge variant="success" className="text-2xs">Completed</Badge>;
+      return (
+        <Badge variant="success" className="text-2xs">
+          Completed
+        </Badge>
+      );
     case 'watching':
-      return <Badge variant="default" className="text-2xs">Currently Watching</Badge>;
+      return (
+        <Badge variant="default" className="text-2xs">
+          Currently Watching
+        </Badge>
+      );
     case 'on_hold':
-      return <Badge variant="warning" className="text-2xs">On Hold</Badge>;
+      return (
+        <Badge variant="warning" className="text-2xs">
+          On Hold
+        </Badge>
+      );
     case 'skipped':
-      return <Badge variant="secondary" className="text-2xs">Skipped</Badge>;
+      return (
+        <Badge variant="secondary" className="text-2xs">
+          Skipped
+        </Badge>
+      );
     case 'not_started':
     default:
-      return <Badge variant="secondary" className="text-2xs">Not Started</Badge>;
+      return (
+        <Badge variant="secondary" className="text-2xs">
+          Not Started
+        </Badge>
+      );
   }
 }
-

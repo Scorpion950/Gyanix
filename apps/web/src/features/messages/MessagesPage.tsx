@@ -1,499 +1,411 @@
-import { useState, useEffect, useRef } from 'react';
-import { motion } from 'framer-motion';
-import {
-  MessageSquare,
-  Send,
-  Code2,
-  Clock,
-  Pin,
-  Users,
-  Search,
-  Plus,
-  ShieldCheck,
-  Loader2,
-  ExternalLink,
-} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Check, MessageSquare, Pin, Search, Send } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
-import { Avatar } from '@/components/ui/Avatar.tsx';
+import { Card } from '@/components/ui/Card.tsx';
 import { Input } from '@/components/ui/Input.tsx';
-import { Badge } from '@/components/ui/Badge.tsx';
+import { apiRequest } from '@/lib/api.ts';
+import { supabase } from '@/lib/supabase.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
-import { toast } from 'sonner';
+import { usePeopleSearch, type Person } from '@/features/profile/usePeopleSearch.ts';
 
-interface Message {
+type Message = {
   id: string;
-  conversation_id: string;
   sender_id: string;
   content: string;
-  code_snippet?: string | null;
-  lecture_item_id?: string | null;
-  timestamp_seconds?: number | null;
+  code_snippet: string | null;
   is_pinned: boolean;
   created_at: string;
-  sender?: {
-    id: string;
-    username: string;
-    display_name: string;
-    avatar_url?: string | null;
-  };
-}
-
-interface Conversation {
+};
+type Conversation = {
   id: string;
-  type: 'direct' | 'group';
-  title?: string | null;
-  updated_at: string;
-  otherUser?: {
-    id: string;
-    username: string;
-    display_name: string;
-    avatar_url?: string | null;
-  };
-  latestMessage?: {
-    id: string;
-    content: string;
-    created_at: string;
-  };
-}
+  title: string | null;
+  other_user: Person | null;
+  latest_message: Pick<Message, 'id' | 'content' | 'created_at'> | null;
+  unread: number;
+  read_through: string | null;
+};
+const pageSize = 40;
+const timestamp = (value: string) =>
+  new Date(value).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
 
 export function MessagesPage() {
-  const { session } = useAuthStore();
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [loadingConvs, setLoadingConvs] = useState(true);
-  const [loadingMessages, setLoadingMessages] = useState(false);
-
-  // Composer
-  const [content, setContent] = useState('');
-  const [codeSnippet, setCodeSnippet] = useState('');
-  const [timestampMinutes, setTimestampMinutes] = useState<number | ''>('');
-  const [showCode, setShowCode] = useState(false);
-  const [isSending, setIsSending] = useState(false);
-
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const id = useAuthStore((state) => state.session?.user.id);
+  const cache = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const cid = params.get('conversation');
+  const [search, setSearch] = useState(params.get('to') || '');
+  const [filter, setFilter] = useState('');
+  const people = usePeopleSearch(search);
+  const key = ['conversations', id];
+  const list = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => apiRequest<Conversation[]>('/messages/conversations', { signal }),
+    refetchInterval: 15_000,
+  });
+  const open = useMutation({
+    mutationFn: (person: Person) =>
+      apiRequest<{ conversationId: string }>('/messages/conversations/dm', {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId: person.auth_user_id }),
+      }),
+    onSuccess: ({ conversationId }) => {
+      setParams({ conversation: conversationId });
+      setSearch('');
+      void cache.invalidateQueries({ queryKey: key });
+    },
+  });
 
   useEffect(() => {
-    loadConversations();
-  }, []);
-
-  useEffect(() => {
-    if (activeConvId) {
-      loadMessages(activeConvId);
-    }
-  }, [activeConvId]);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
-
-  const loadConversations = async () => {
-    setLoadingConvs(true);
-    let loaded: Conversation[] = [];
-    try {
-      const res = await fetch('/api/messages/conversations', {
-        headers: { Authorization: `Bearer ${session?.access_token}` },
+    if (!id) return;
+    const channel = supabase
+      .channel(`messages:${id}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (event) => {
+        void cache.invalidateQueries({
+          queryKey: ['conversation', id, event.new['conversation_id']],
+        });
+        void cache.invalidateQueries({ queryKey: ['conversations', id] });
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED')
+          void cache.invalidateQueries({ queryKey: ['conversations', id] });
       });
-      const data = await res.json();
-      if (data.success && data.data) {
-        loaded = data.data;
-      }
-    } catch {
-      // Non-blocking
-    }
-
-    // Merge with study room global and private DM conversations
-    try {
-      const localConvs: Conversation[] = JSON.parse(localStorage.getItem('gyanix_room_conversations') || '[]');
-      for (const lc of localConvs) {
-        if (!loaded.some((c) => c.id === lc.id)) {
-          loaded.unshift(lc);
-        }
-      }
-    } catch {}
-
-    setConversations(loaded);
-    const firstConv = loaded[0];
-    if (firstConv && !activeConvId) {
-      setActiveConvId(firstConv.id);
-    }
-    setLoadingConvs(false);
-  };
-
-  const loadMessages = async (convId: string) => {
-    setLoadingMessages(true);
-    let msgs: Message[] = [];
-    try {
-      const res = await fetch(`/api/messages/conversations/${convId}/messages`, {
-        headers: { Authorization: `Bearer ${session?.access_token}` },
-      });
-      const data = await res.json();
-      if (data.success && data.data) {
-        msgs = data.data;
-      }
-    } catch {}
-
-    // Check localStorage room messages
-    try {
-      const localMsgs: Message[] = JSON.parse(localStorage.getItem(`gyanix_conv_msgs_${convId}`) || '[]');
-      if (localMsgs.length > 0) {
-        const combined = [...msgs];
-        for (const lm of localMsgs) {
-          if (!combined.some((m) => m.id === lm.id)) {
-            combined.push(lm);
-          }
-        }
-        msgs = combined;
-      }
-    } catch {}
-
-    setMessages(msgs);
-    setLoadingMessages(false);
-  };
-
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeConvId || !content.trim()) return;
-
-    setIsSending(true);
-    const timestampSeconds =
-      timestampMinutes !== '' ? Number(timestampMinutes) * 60 : undefined;
-
-    const localNewMsg: Message = {
-      id: 'msg-' + Date.now(),
-      conversation_id: activeConvId,
-      sender_id: session?.user?.id || 'me',
-      content: content.trim(),
-      code_snippet: codeSnippet.trim() ? codeSnippet.trim() : null,
-      timestamp_seconds: timestampSeconds !== undefined ? timestampSeconds : null,
-      is_pinned: false,
-      created_at: new Date().toISOString(),
-      sender: {
-        id: session?.user?.id || 'me',
-        username: session?.user?.email?.split('@')[0] || 'me',
-        display_name: 'You',
-      },
+    return () => {
+      void supabase.removeChannel(channel);
     };
+  }, [cache, id]);
 
-    if (activeConvId.startsWith('room-')) {
-      try {
-        const stored = JSON.parse(localStorage.getItem(`gyanix_conv_msgs_${activeConvId}`) || '[]');
-        stored.push(localNewMsg);
-        localStorage.setItem(`gyanix_conv_msgs_${activeConvId}`, JSON.stringify(stored));
-      } catch {}
-
-      setMessages((prev) => [...prev, localNewMsg]);
-      setContent('');
-      setCodeSnippet('');
-      setTimestampMinutes('');
-      setShowCode(false);
-      setIsSending(false);
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/messages/send', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token}`,
-        },
-        body: JSON.stringify({
-          conversationId: activeConvId,
-          content: content.trim(),
-          codeSnippet: codeSnippet.trim() || undefined,
-          timestampSeconds,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to send');
-      }
-
-      setMessages((prev) => [...prev, data.data]);
-      setContent('');
-      setCodeSnippet('');
-      setTimestampMinutes('');
-      setShowCode(false);
-    } catch (err: any) {
-      toast.error(err.message || 'Error sending message');
-    } finally {
-      setIsSending(false);
-    }
-  };
-
-  const handleTogglePin = async (messageId: string) => {
-    try {
-      const res = await fetch(`/api/messages/${messageId}/pin`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${session?.access_token}` },
-      });
-      const data = await res.json();
-      if (data.success) {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === messageId ? { ...m, is_pinned: data.data.is_pinned } : m))
-        );
-        toast.success(data.data.is_pinned ? 'Message pinned' : 'Message unpinned');
-      }
-    } catch {
-      toast.error('Pin toggle failed');
-    }
-  };
-
-  const activeConv = conversations.find((c) => c.id === activeConvId);
-
-  const formatTimestamp = (totalSeconds: number) => {
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
-
+  const filtered = (list.data ?? []).filter((item) =>
+    `${item.title ?? ''} ${item.other_user?.username ?? ''} ${item.other_user?.display_name ?? ''}`
+      .toLowerCase()
+      .includes(filter.toLowerCase()),
+  );
+  const conversation = list.data?.find((entry) => entry.id === cid);
   return (
-    <div className="max-w-[1400px] mx-auto px-4 py-6 space-y-4">
-      {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-border">
+    <div className="workspace-page">
+      <header className="workspace-page-header">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
-              <MessageSquare className="w-3.5 h-3.5" />
-              Collaborative Messenger
-            </span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-text">Direct & Group Study Rooms</h1>
+          <h1>Messages</h1>
+          <p>Continue a conversation or find someone by username.</p>
         </div>
-
-        {/* Anti-pressure assurance per Part 0 */}
-        <div className="flex items-center gap-1.5 text-xs text-text-muted bg-surface-subtle px-3 py-1.5 rounded-full border border-border">
-          <ShieldCheck className="w-3.5 h-3.5 text-success" />
-          <span>Zero social pressure: No read receipts or typing indicators</span>
-        </div>
-      </div>
-
-      {/* 2-Pane Messenger: Left List (320px) + Right Chat Room */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 h-[720px] rounded-2xl border border-border bg-surface overflow-hidden">
-        {/* Left Pane: Conversations */}
-        <div className="lg:col-span-4 border-r border-border flex flex-col h-full bg-surface-subtle/40">
-          <div className="p-4 border-b border-border flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-text-muted">
-              Chats & Groups ({conversations.length})
-            </span>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-3 space-y-2">
-            {loadingConvs ? (
-              <div className="flex items-center justify-center p-8">
-                <Loader2 className="w-5 h-5 animate-spin text-primary" />
-              </div>
-            ) : conversations.length === 0 ? (
-              <div className="p-8 text-center text-xs text-text-muted space-y-1">
-                <p>No conversations yet.</p>
-                <p className="text-[11px]">Connect with peers from their profile or communities.</p>
-              </div>
-            ) : (
-              conversations.map((c) => {
-                const title =
-                  c.type === 'direct'
-                    ? c.otherUser?.display_name || 'Study Peer'
-                    : c.title || 'Study Group';
-
-                const isActive = c.id === activeConvId;
-
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() => setActiveConvId(c.id)}
-                    className={`w-full text-left p-3 rounded-xl border text-xs transition-all flex items-center gap-3 ${
-                      isActive
-                        ? 'border-primary bg-primary/10 shadow-xs'
-                        : 'border-border/60 bg-surface hover:bg-surface-subtle'
-                    }`}
-                  >
-                    <Avatar
-                      src={c.otherUser?.avatar_url || undefined}
-                      alt={title}
-                      size="sm"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between mb-0.5">
-                        <span className="font-bold text-text truncate max-w-[140px]">{title}</span>
-                        <span className="text-[10px] text-text-muted">
-                          {new Date(c.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-text-secondary truncate">
-                        {c.latestMessage?.content || 'Started conversation'}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Right Pane: Active Chat Room */}
-        <div className="lg:col-span-8 flex flex-col h-full bg-surface">
-          {activeConv ? (
-            <>
-              {/* Chat Top Bar */}
-              <div className="p-4 border-b border-border flex items-center justify-between bg-surface-subtle/30">
-                <div className="flex items-center gap-3">
-                  <Avatar
-                    src={activeConv.otherUser?.avatar_url || undefined}
-                    alt={activeConv.otherUser?.display_name || activeConv.title || 'Chat'}
-                    size="sm"
-                  />
-                  <div>
-                    <h3 className="text-sm font-bold text-text">
-                      {activeConv.type === 'direct'
-                        ? activeConv.otherUser?.display_name || 'Study Peer'
-                        : activeConv.title || 'Study Group'}
-                    </h3>
-                    <span className="text-[10px] text-text-muted">
-                      {activeConv.type === 'direct' ? '@' + activeConv.otherUser?.username : 'Group Collaboration'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Messages Scroll Area */}
-              <div className="flex-1 overflow-y-auto p-5 space-y-4">
-                {loadingMessages ? (
-                  <div className="flex items-center justify-center p-8">
-                    <Loader2 className="w-5 h-5 animate-spin text-primary" />
-                  </div>
-                ) : messages.length === 0 ? (
-                  <div className="p-12 text-center text-xs text-text-muted space-y-1">
-                    <p>No messages in this room yet.</p>
-                    <p className="text-[11px]">Send a message or share a lecture timestamp note.</p>
-                  </div>
-                ) : (
-                  messages.map((msg) => (
-                    <div key={msg.id} className="flex items-start gap-3 text-xs">
-                      <Avatar
-                        src={msg.sender?.avatar_url || undefined}
-                        alt={msg.sender?.display_name || 'Sender'}
-                        size="sm"
-                      />
-                      <div className="flex-1 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-text">
-                            {msg.sender?.display_name || 'Learner'}
-                          </span>
-                          <span className="text-[10px] text-text-muted">
-                            {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </span>
-
-                          {/* Lecture Timestamp Chip per Part 0 */}
-                          {msg.timestamp_seconds !== null && msg.timestamp_seconds !== undefined && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-primary/10 text-primary border border-primary/20 font-bold">
-                              <Clock className="w-2.5 h-2.5" />
-                              {formatTimestamp(msg.timestamp_seconds)}
-                            </span>
-                          )}
-
-                          {msg.is_pinned && (
-                            <span className="inline-flex items-center gap-1 text-[10px] text-warning font-semibold">
-                              <Pin className="w-2.5 h-2.5 fill-current" />
-                              Pinned
-                            </span>
-                          )}
-
-                          <button
-                            onClick={() => handleTogglePin(msg.id)}
-                            className="text-text-muted hover:text-text ml-auto"
-                            title="Pin message"
-                          >
-                            <Pin className="w-3 h-3" />
-                          </button>
-                        </div>
-
-                        {/* Content */}
-                        <div className="p-3 rounded-xl bg-surface-subtle text-text leading-relaxed border border-border/40 inline-block max-w-2xl">
-                          {msg.content}
-                        </div>
-
-                        {/* Code Snippet if present */}
-                        {msg.code_snippet && (
-                          <div className="p-3 rounded-lg bg-[#0B0E14] text-[#E8ECF4] font-mono text-[11px] overflow-x-auto border border-[#232B3B] max-w-2xl">
-                            <pre>{msg.code_snippet}</pre>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-                <div ref={messagesEndRef} />
-              </div>
-
-              {/* Message Composer */}
-              <div className="p-4 border-t border-border bg-surface space-y-2">
-                {showCode && (
-                  <textarea
-                    rows={3}
-                    placeholder="// Paste code snippet to discuss..."
-                    value={codeSnippet}
-                    onChange={(e) => setCodeSnippet(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border border-border bg-[#0B0E14] text-[#E8ECF4] font-mono text-[11px] focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
-                )}
-
-                <form onSubmit={handleSendMessage} className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowCode(!showCode)}
-                    className={`p-2 rounded-lg border text-text-muted hover:text-text transition-colors ${
-                      showCode ? 'border-primary text-primary bg-primary/10' : 'border-border'
-                    }`}
-                    title="Attach Code"
-                  >
-                    <Code2 className="w-4 h-4" />
-                  </button>
-
-                  <div className="flex items-center gap-1">
-                    <Input
-                      type="number"
-                      placeholder="Min (e.g. 12)"
-                      value={timestampMinutes}
-                      onChange={(e) =>
-                        setTimestampMinutes(e.target.value === '' ? '' : Number(e.target.value))
-                      }
-                      className="w-20 text-xs h-9"
-                      title="Timestamp minute in active lecture"
-                    />
-                  </div>
-
-                  <Input
-                    placeholder="Type a collaborative note or question..."
-                    value={content}
-                    onChange={(e) => setContent(e.target.value)}
-                    className="flex-1 text-xs h-9"
-                    required
-                  />
-
-                  <Button
-                    type="submit"
-                    disabled={isSending || !content.trim()}
-                    className="h-9 px-4 bg-primary text-white text-xs shrink-0"
-                  >
-                    {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                  </Button>
-                </form>
-              </div>
-            </>
-          ) : (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-text-muted">
-              <MessageSquare className="w-12 h-12 mb-3 text-text-muted/60" />
-              <h3 className="text-base font-semibold text-text mb-1">Select a Conversation</h3>
-              <p className="text-xs text-text-secondary max-w-sm">
-                Pick a chat from the left or connect with a peer from their profile page.
-              </p>
+      </header>
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(220px,.65fr)_minmax(0,1.35fr)]">
+        <Card className={`min-w-0 space-y-3 p-4 ${cid ? 'hidden lg:block' : ''}`}>
+          <label className="grid gap-1 font-semibold">
+            Find by username
+            <Input
+              type="search"
+              placeholder="Username"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </label>
+          {search.length >= 2 && (
+            <div className="divide-y divide-border">
+              {people.isFetching && <p role="status">Searching…</p>}
+              {people.data?.length === 0 && (
+                <p className="text-text-muted">No discoverable users found.</p>
+              )}
+              {people.data?.map((person) => (
+                <button
+                  className="workspace-list-row"
+                  type="button"
+                  key={person.auth_user_id}
+                  disabled={open.isPending}
+                  onClick={() => open.mutate(person)}
+                >
+                  <MessageSquare size={16} />
+                  <span className="min-w-0 break-words">
+                    {person.display_name} <small>@{person.username}</small>
+                  </span>
+                </button>
+              ))}
             </div>
           )}
-        </div>
+          {(open.error || people.error || list.error) && (
+            <p role="alert" className="text-danger">
+              {open.error?.message || people.error?.message || list.error?.message}
+            </p>
+          )}
+          <div className="relative">
+            <Search size={16} className="absolute left-3 top-3 text-text-muted" />
+            <Input
+              type="search"
+              aria-label="Filter conversations"
+              placeholder="Filter conversations"
+              className="pl-9"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          </div>
+          <ul className="divide-y divide-border">
+            {filtered.map((entry) => (
+              <li key={entry.id}>
+                <Link
+                  to={`/messages?conversation=${entry.id}`}
+                  className="workspace-list-row"
+                  aria-current={entry.id === cid ? 'page' : undefined}
+                >
+                  <span className="min-w-0 flex-1">
+                    <strong className="block truncate">
+                      {entry.other_user?.display_name || entry.title || 'Conversation'}
+                    </strong>
+                    <small className="block truncate text-text-muted">
+                      {entry.latest_message?.content || 'Start the conversation'}
+                    </small>
+                  </span>
+                  {entry.unread > 0 && (
+                    <span
+                      className="shrink-0 rounded bg-primary/10 px-1.5 text-xs text-primary"
+                      aria-label={`${entry.unread} unread`}
+                    >
+                      {entry.unread}
+                    </span>
+                  )}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {list.isPending && <p role="status">Loading conversations…</p>}
+          {list.isSuccess && !filtered.length && (
+            <p className="text-text-muted">No conversations in this view.</p>
+          )}
+        </Card>
+        {cid ? (
+          <Thread key={cid} id={cid} userId={id} conversation={conversation} />
+        ) : (
+          <Card className="hidden p-6 text-text-muted lg:block">
+            Select a conversation to start reading.
+          </Card>
+        )}
       </div>
     </div>
   );
 }
 
+function Thread({
+  id,
+  userId,
+  conversation,
+}: {
+  id: string;
+  userId?: string | undefined;
+  conversation?: Conversation | undefined;
+}) {
+  const cache = useQueryClient();
+  const [text, setText] = useState('');
+  const [snippet, setSnippet] = useState('');
+  const [showCode, setShowCode] = useState(false);
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [read, setRead] = useState<string>();
+  const key = ['conversation', userId, id];
+  const messages = useInfiniteQuery({
+    queryKey: key,
+    initialPageParam: '',
+    queryFn: ({ signal, pageParam }) =>
+      apiRequest<Message[]>(
+        `/messages/conversations/${id}/messages?limit=${pageSize}${pageParam ? `&before=${pageParam}` : ''}`,
+        { signal },
+      ),
+    getNextPageParam: (last) => (last.length === pageSize ? last.at(-1)?.id : undefined),
+    refetchInterval: 15_000,
+  });
+  const recent = messages.data?.pages[0]?.[0]?.id;
+  useEffect(() => {
+    if (!recent || recent === read) return;
+    const timer = window.setTimeout(() => {
+      void apiRequest(`/messages/conversations/${id}/read`, {
+        method: 'POST',
+        body: JSON.stringify({ messageId: recent }),
+      })
+        .then(() => {
+          setRead(recent);
+          void cache.invalidateQueries({ queryKey: ['conversations', userId] });
+        })
+        .catch(() => {});
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [cache, id, read, recent, userId]);
+
+  const refresh = () => {
+    void cache.invalidateQueries({ queryKey: key });
+    void cache.invalidateQueries({ queryKey: ['conversations', userId] });
+  };
+  const send = useMutation({
+    mutationFn: () =>
+      apiRequest('/messages/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          conversationId: id,
+          requestId,
+          content: text,
+          codeSnippet: snippet || undefined,
+        }),
+      }),
+    onSuccess: () => {
+      setText('');
+      setSnippet('');
+      setRequestId(crypto.randomUUID());
+      refresh();
+    },
+  });
+  const action = useMutation({
+    mutationFn: ({ path, body }: { path: string; body?: string }) =>
+      apiRequest(path, { method: 'POST', ...(body && { body }) }),
+    onSuccess: refresh,
+  });
+  const rows = [
+    ...new Map(
+      (messages.data?.pages.flat() ?? []).map((message) => [message.id, message]),
+    ).values(),
+  ].reverse();
+  return (
+    <Card className="min-w-0 space-y-4 p-4">
+      <header className="flex flex-wrap items-center gap-3 border-b border-border pb-3">
+        <Button asChild variant="ghost" size="sm" className="lg:hidden">
+          <Link to="/messages">
+            <ArrowLeft size={16} />
+            Back
+          </Link>
+        </Button>
+        <div className="min-w-0 flex-1">
+          <h2 className="break-words font-bold">
+            {conversation?.other_user?.display_name || conversation?.title || 'Conversation'}
+          </h2>
+          {conversation?.other_user && (
+            <Link className="text-primary" to={`/u/${conversation.other_user.username}`}>
+              @{conversation.other_user.username}
+            </Link>
+          )}
+        </div>
+        {conversation?.other_user && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={action.isPending}
+            onClick={() => {
+              if (window.confirm(`Block @${conversation.other_user?.username}?`))
+                action.mutate({
+                  path: `/users/${conversation.other_user?.username}/social`,
+                  body: JSON.stringify({ action: 'block' }),
+                });
+            }}
+          >
+            Block
+          </Button>
+        )}
+      </header>
+      {messages.isPending && <p role="status">Loading messages…</p>}
+      {(messages.error || action.error || send.error) && (
+        <p role="alert" className="text-danger">
+          {messages.error?.message || action.error?.message || send.error?.message}
+        </p>
+      )}
+      <div className="space-y-3" aria-label="Messages in conversation">
+        {messages.hasNextPage && (
+          <Button
+            variant="secondary"
+            isLoading={messages.isFetchingNextPage}
+            onClick={() => void messages.fetchNextPage()}
+          >
+            Load older messages
+          </Button>
+        )}
+        {rows.map((message) => {
+          const own = message.sender_id === userId;
+          return (
+            <article
+              className={`max-w-[95%] rounded-control border border-border p-3 sm:max-w-[86%] ${own ? 'ml-auto bg-primary/5' : 'bg-surface-subtle'}`}
+              key={message.id}
+            >
+              <p className="whitespace-pre-wrap break-words">{message.content}</p>
+              {message.code_snippet && (
+                <pre className="mt-2 overflow-auto rounded-control bg-background p-2">
+                  <code>{message.code_snippet}</code>
+                </pre>
+              )}
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-text-muted">
+                <time dateTime={message.created_at}>{timestamp(message.created_at)}</time>
+                {own &&
+                  conversation?.read_through &&
+                  Date.parse(conversation.read_through) >= Date.parse(message.created_at) && (
+                    <span className="flex items-center gap-1">
+                      <Check size={12} />
+                      Read
+                    </span>
+                  )}
+                {message.is_pinned && <Pin size={12} aria-label="Pinned" />}
+                <button
+                  className="text-primary"
+                  type="button"
+                  disabled={action.isPending}
+                  onClick={() => action.mutate({ path: `/messages/${message.id}/pin` })}
+                >
+                  {message.is_pinned ? 'Unpin' : 'Pin'}
+                </button>
+                {!own && (
+                  <button
+                    className="text-primary"
+                    type="button"
+                    disabled={action.isPending}
+                    onClick={() => {
+                      const reason = window.prompt('Why are you reporting this message?')?.trim();
+                      if (reason)
+                        action.mutate({
+                          path: `/messages/${message.id}/report`,
+                          body: JSON.stringify({ reason }),
+                        });
+                    }}
+                  >
+                    Report
+                  </button>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {messages.isSuccess && (
+        <form
+          className="space-y-2 border-t border-border pt-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (text.trim() && !send.isPending) send.mutate();
+          }}
+        >
+          <textarea
+            className="workspace-textarea min-h-[65px] w-full"
+            aria-label="Message"
+            value={text}
+            maxLength={4000}
+            onChange={(event) => setText(event.target.value)}
+          />
+          {showCode && (
+            <textarea
+              className="workspace-textarea min-h-[65px] w-full font-mono"
+              aria-label="Code snippet"
+              value={snippet}
+              maxLength={12000}
+              onChange={(event) => setSnippet(event.target.value)}
+            />
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              aria-pressed={showCode}
+              onClick={() => setShowCode(!showCode)}
+            >
+              Code snippet
+            </Button>
+            <Button type="submit" isLoading={send.isPending} disabled={!text.trim()}>
+              <Send size={16} />
+              Send message
+            </Button>
+          </div>
+        </form>
+      )}
+    </Card>
+  );
+}

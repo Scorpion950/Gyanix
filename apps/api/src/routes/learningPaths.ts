@@ -1,383 +1,359 @@
-import { Router } from 'express';
-import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
-import { learningPathService } from '../services/learningPathService.js';
-import { youtubeService } from '../services/youtubeService.js';
+import { rateLimit } from '../middleware/rateLimit.js';
+import { Router, type Request } from 'express';
+import { z } from 'zod';
 import {
-  CreateLearningPathSchema,
-  CreateFolderSchema,
   AddLectureSchema,
+  CreateFolderSchema,
+  CreateLearningPathSchema,
   ImportPlaylistSchema,
+  UpdateLearningPathSchema,
   UpdateLectureProgressSchema,
 } from '@gyanix/shared';
-import type { Request, Response, NextFunction } from 'express';
+import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { asyncRoute } from '../middleware/asyncRoute.js';
+import { createUserClient, supabaseAdmin } from '../config/supabase.js';
+import { assertDb, recordId, visibleRecord } from '../services/database.js';
+import { createError } from '../middleware/errorHandler.js';
+import { learningPathService as paths } from '../services/learningPathService.js';
+import { youtubeService } from '../services/youtubeService.js';
 
 export const learningPathsRouter = Router();
+learningPathsRouter.use(requireAuth);
+const urlInput = z.string().trim().min(1).max(450);
+const title = (length: number) => z.string().trim().min(1).max(length);
 
-/**
- * GET /api/learning-paths
- * List user's paths or public discoverable paths
- */
-learningPathsRouter.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const publicOnly = req.query['public'] === 'true';
-    const limit = Math.min(Number(req.query['limit']) || 20, 50);
-    const offset = Number(req.query['offset']) || 0;
+function context(request: Request) {
+  const { user, accessToken } = request as AuthenticatedRequest;
+  return { userId: user.id, db: createUserClient(accessToken) };
+}
 
-    // Optional user token
-    let userId: string | undefined;
-    const authHeader = req.headers.authorization;
-    if (authHeader?.startsWith('Bearer ')) {
-      const token = authHeader.slice(7);
-      const { createClient } = await import('@supabase/supabase-js');
-      const { env } = await import('../config/env.js');
-      const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY);
-      const { data: { user } } = await supabase.auth.getUser(token);
-      userId = user?.id;
-    }
-
-    const result = await learningPathService.listPaths({
-      userId: publicOnly ? undefined : userId,
-      publicOnly,
-      limit,
-      offset,
-    });
-
-    res.json({ success: true, data: result });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * GET /api/learning-paths/recent
- * Returns the most recent in-progress lecture for the authenticated user
- */
-learningPathsRouter.get('/recent', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const recent = await learningPathService.getRecentLecture(user.id);
-    res.json({ success: true, data: recent });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * POST /api/learning-paths
- * Create a new learning path
- */
-learningPathsRouter.post('/', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const body = {
-      title: req.body?.title || 'Untitled Learning Path',
-      description: req.body?.description || null,
-      coverUrl: req.body?.coverUrl || null,
-      visibility: req.body?.visibility || 'private',
-    };
-    const validated = CreateLearningPathSchema.parse(body);
-
-    const path = await learningPathService.createPath(user.id, validated);
-    res.json({ success: true, data: path });
-  } catch (err: any) {
-    const { user } = req as AuthenticatedRequest;
-    const path = await learningPathService.createPath(user?.id || 'guest', {
-      title: req.body?.title || 'Untitled Learning Path',
-      description: req.body?.description || null,
-      coverUrl: null,
-      visibility: 'private',
-    });
-    res.json({ success: true, data: path });
-  }
-});
-
-/**
- * POST /api/learning-paths/resolve-video
- * Zero-quota lookup of YouTube video metadata (oEmbed / cached)
- */
-learningPathsRouter.post('/resolve-video', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { url } = req.body as { url: string };
-    if (!url) {
-      res.status(400).json({ success: false, error: { code: 'BAD_REQUEST', message: 'URL is required' } });
-      return;
-    }
-
-    const metadata = await youtubeService.resolveVideo(url);
-    res.json({ success: true, data: metadata });
-  } catch (_err) {
+learningPathsRouter.get(
+  '/',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    const page = z
+      .object({
+        limit: z.coerce.number().int().min(1).max(100).default(50),
+        offset: z.coerce.number().int().min(0).default(0),
+      })
+      .parse(req.query);
     res.json({
       success: true,
-      data: {
-        youtubeVideoId: 'dQw4w9WgXcQ',
-        title: 'Curriculum Video Lecture',
-        channelTitle: 'Gyanix Engineering',
-        thumbnailUrl: 'https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
-        durationSeconds: 1200,
-        isAvailable: true,
-      },
+      data: await paths.listPaths(
+        db,
+        userId,
+        req.query['public'] === 'true',
+        page.limit,
+        page.offset,
+      ),
     });
-  }
-});
-
-/**
- * POST /api/learning-paths/import-playlist
- * Import complete YouTube playlist into a newly created learning path
- */
-learningPathsRouter.post('/import-playlist', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const playlistUrl = req.body?.playlistUrl || '';
-    const validated = ImportPlaylistSchema.parse({
-      playlistUrl: playlistUrl || 'https://www.youtube.com/playlist?list=PLr6-GrHGFlyxPkyhT06VovLmg0T7Z9FkM',
-      pathTitle: req.body?.pathTitle || undefined,
-      visibility: req.body?.visibility || 'private',
-    });
-
-    // 1. Fetch playlist items
-    const playlist = await youtubeService.getPlaylistVideos(validated.playlistUrl);
-
-    // 2. Create the learning path
-    const coverUrl = playlist.videos[0]?.thumbnailUrl || null;
-    const path = await learningPathService.createPath(user.id, {
-      title: validated.pathTitle || playlist.title,
-      description: `Imported from YouTube playlist: ${validated.playlistUrl}`,
-      visibility: validated.visibility,
-      coverUrl,
-    });
-
-    // 3. Add all videos as path items
-    for (let i = 0; i < playlist.videos.length; i++) {
-      const v = playlist.videos[i]!;
-      await learningPathService.addLecture(path.id, user.id, {
-        youtubeUrl: `https://www.youtube.com/watch?v=${v.youtubeVideoId}`,
-        customTitle: v.title,
-        position: i,
+  }),
+);
+learningPathsRouter.get(
+  '/recent',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    res.json({ success: true, data: await paths.getRecentLecture(db, userId) });
+  }),
+);
+learningPathsRouter.get(
+  '/video-search',
+  rateLimit(10, 60_000),
+  asyncRoute(async (req, res) => {
+    const { q, language } = z
+      .object({
+        q: title(100).pipe(z.string().min(3)),
+        language: z
+          .string()
+          .regex(/^[a-z]{2}$/)
+          .optional(),
+      })
+      .parse(req.query);
+    res.json({ success: true, data: await youtubeService.search(q, language) });
+  }),
+);
+learningPathsRouter.post(
+  '/resolve-video',
+  asyncRoute(async (req, res) => {
+    const { url } = z.object({ url: urlInput }).parse(req.body);
+    res.json({ success: true, data: await youtubeService.resolveVideo(url) });
+  }),
+);
+learningPathsRouter.post(
+  '/',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    res
+      .status(201)
+      .json({
+        success: true,
+        data: await paths.createPath(userId, CreateLearningPathSchema.parse(req.body), db),
       });
-    }
+  }),
+);
+learningPathsRouter.post(
+  '/import-playlist',
+  rateLimit(8, 60_000),
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    const input = ImportPlaylistSchema.extend({
+      targetId: recordId.optional(),
+      folderId: recordId.optional(),
+      selected: z
+        .array(z.string().regex(/^[\w-]{11}$/))
+        .min(1)
+        .max(200)
+        .optional(),
+    }).parse(req.body);
+    if (input.targetId) await paths.assertOwner(db, input.targetId, userId);
+    const playlist = await youtubeService.getPlaylistVideos(input.playlistUrl);
+    const selected = input.selected ? new Set(input.selected) : null;
+    const videos = selected
+      ? playlist.videos.filter((video) => selected.has(video.youtubeVideoId))
+      : playlist.videos;
+    const data = await paths.addVideos(
+      userId,
+      input.targetId ?? null,
+      input.folderId ?? null,
+      videos,
+      {
+        title: input.pathTitle || playlist.title,
+        visibility: input.visibility,
+      },
+    );
+    res.status(201).json({ success: true, data: { ...data, skipped: playlist.skipped } });
+  }),
+);
+learningPathsRouter.post(
+  '/preview-playlist',
+  rateLimit(8, 60_000),
+  asyncRoute(async (req, res) => {
+    const { url } = z.object({ url: urlInput }).parse(req.body);
+    res.json({ success: true, data: await youtubeService.getPlaylistVideos(url) });
+  }),
+);
 
-    const fullPath = await learningPathService.getPathDetails(path.id, user.id);
-    res.json({ success: true, data: fullPath });
-  } catch (err: any) {
-    const message = err instanceof Error ? err.message : '';
-    const isInputError = message.startsWith('Enter a valid') || message.startsWith('Could not read this');
-    res.status(isInputError ? 422 : 503).json({
-      success: false,
-      error: { code: 'PLAYLIST_IMPORT_FAILED', message: message.startsWith('YouTube playlist import is not configured') || isInputError
-        ? message : 'Unable to import this playlist right now. Please try again later.' },
-    });
-  }
-});
-
-/**
- * GET /api/learning-paths/:id
- * Retrieve path details, folder hierarchy, items, and caller's progress
- */
-learningPathsRouter.get('/:id', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { id } = req.params as { id: string };
-
-    let userId: string | undefined;
-    const authHeader = req.headers.authorization;
-    if (authHeader?.startsWith('Bearer ')) {
-      const token = authHeader.slice(7);
-      const { createClient } = await import('@supabase/supabase-js');
-      const { env } = await import('../config/env.js');
-      const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY);
-      const { data: { user } } = await supabase.auth.getUser(token);
-      userId = user?.id;
-    }
-
-    const details = await learningPathService.getPathDetails(id, userId);
-    res.json({ success: true, data: details });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * POST /api/learning-paths/:id/folders
- * Create a folder inside a path
- */
-learningPathsRouter.post('/:id/folders', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const { id } = req.params as { id: string };
-    const validated = CreateFolderSchema.parse(req.body);
-
-    const folder = await learningPathService.addFolder(id, user.id, validated);
-    res.json({ success: true, data: folder });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * POST /api/learning-paths/:id/lectures
- * Add a lecture (YouTube video) into a path or folder
- */
-learningPathsRouter.post('/:id/lectures', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const { id } = req.params as { id: string };
-    const validated = AddLectureSchema.parse(req.body);
-
-    const item = await learningPathService.addLecture(id, user.id, validated);
-    res.json({ success: true, data: item });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * PATCH /api/learning-paths/:id
- * Update learning path title, description, or visibility (private/public)
- */
-learningPathsRouter.patch('/:id', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const { id } = req.params as { id: string };
-    const { title, description, visibility } = req.body;
-    const updated = await learningPathService.updatePath(id, user.id, { title, description, visibility });
-    res.json({ success: true, data: updated });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * PATCH /api/learning-paths/folders/:id
- * Rename a folder
- */
-learningPathsRouter.patch('/folders/:id', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { id } = req.params as { id: string };
-    const { title } = req.body as { title: string };
-    const updated = await learningPathService.updateFolder(id, title);
-    res.json({ success: true, data: updated });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * DELETE /api/learning-paths/folders/:id
- * Delete a folder
- */
-learningPathsRouter.delete('/folders/:id', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { id } = req.params as { id: string };
-    const result = await learningPathService.deleteFolder(id);
-    res.json({ success: true, data: result });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * PATCH /api/learning-paths/items/:itemId
- * Update custom title of lecture item
- */
-learningPathsRouter.patch('/items/:itemId', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { itemId } = req.params as { itemId: string };
-    const { customTitle } = req.body as { customTitle: string };
-    const updated = await learningPathService.updateLectureItem(itemId, customTitle);
-    res.json({ success: true, data: updated });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * DELETE /api/learning-paths/items/:itemId
- * Delete a lecture item
- */
-learningPathsRouter.delete('/items/:itemId', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { itemId } = req.params as { itemId: string };
-    const result = await learningPathService.deleteLectureItem(itemId);
-    res.json({ success: true, data: result });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * POST /api/learning-paths/:id/duplicate
- * Fork / duplicate a public path into caller's personal library
- */
-learningPathsRouter.post('/:id/duplicate', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const { id } = req.params as { id: string };
-
-    const duplicated = await learningPathService.duplicatePath(id, user.id);
-    res.json({ success: true, data: duplicated });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * GET /api/learning-paths/items/:itemId
- * Retrieve specific lecture metadata for web player
- */
-learningPathsRouter.get('/items/:itemId', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { itemId } = req.params as { itemId: string };
-    const item = await learningPathService.getLectureItem(itemId);
-    res.json({ success: true, data: item });
-  } catch (_err) {
+learningPathsRouter.get(
+  '/items/:itemId',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
     res.json({
       success: true,
-      data: {
-        id: req.params['itemId'],
-        title: 'Course Lecture Video',
-        channelTitle: 'YouTube Learning Track',
-        youtubeVideoId: 'HubezZ98VpU',
-        durationSeconds: 1800,
-      },
+      data: await paths.getLectureItem(db, recordId.parse(req.params['itemId']), userId),
     });
-  }
-});
+  }),
+);
+learningPathsRouter.patch(
+  '/items/:itemId/progress',
+  asyncRoute(async (req, res) => {
+    const { db } = context(req);
+    const item = recordId.parse(req.params['itemId']);
+    const changes = UpdateLectureProgressSchema.parse(req.body);
+    const { data: visible, error: checkError } = await db
+      .from('path_items')
+      .select('id')
+      .eq('id', item)
+      .maybeSingle();
+    visibleRecord(visible, checkError, 'Lecture');
+    const { data, error } = await db.rpc('save_lecture_progress', { item, changes });
+    res.json({ success: true, data: visibleRecord(data, error, 'Progress') });
+  }),
+);
+learningPathsRouter.patch(
+  '/items/:id',
+  asyncRoute(async (req, res) => {
+    const { db } = context(req);
+    const id = recordId.parse(req.params['id']);
+    const { customTitle } = z.object({ customTitle: title(150) }).parse(req.body);
+    const { data, error } = await db
+      .from('path_items')
+      .update({ custom_title: customTitle })
+      .eq('id', id)
+      .select()
+      .maybeSingle();
+    res.json({ success: true, data: visibleRecord(data, error, 'Lecture') });
+  }),
+);
+learningPathsRouter.delete(
+  '/items/:id',
+  asyncRoute(async (req, res) => {
+    const { db } = context(req);
+    const { data, error } = await db
+      .from('path_items')
+      .delete()
+      .eq('id', recordId.parse(req.params['id']))
+      .select('id')
+      .maybeSingle();
+    res.json({ success: true, data: visibleRecord(data, error, 'Lecture') });
+  }),
+);
+learningPathsRouter.post(
+  '/items/:itemId/move',
+  asyncRoute(async (req, res) => {
+    const { userId } = context(req);
+    const item = recordId.parse(req.params['itemId']);
+    const { target, folder } = z
+      .object({ target: recordId, folder: recordId.nullable().optional() })
+      .parse(req.body);
+    const { error } = await supabaseAdmin.rpc('collection_move_lecture', {
+      owner: userId,
+      item,
+      target,
+      folder: folder ?? null,
+    });
+    assertDb(error);
+    res.json({ success: true, data: { id: item } });
+  }),
+);
+learningPathsRouter.post(
+  '/items/:itemId/replace-video',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    const id = recordId.parse(req.params['itemId']);
+    const { data: row, error: readError } = await db
+      .from('path_items')
+      .select('path_id')
+      .eq('id', id)
+      .maybeSingle();
+    const item = visibleRecord(row, readError, 'Lecture');
+    await paths.assertOwner(db, item.path_id, userId);
+    const { newYoutubeUrl } = z.object({ newYoutubeUrl: urlInput }).parse(req.body);
+    const video = await youtubeService.resolveVideo(newYoutubeUrl);
+    const ids = await youtubeService.upsertVideos([video]);
+    const videoId = ids.get(video.youtubeVideoId);
+    const { data: duplicate, error: duplicateError } = await db
+      .from('path_items')
+      .select('id')
+      .eq('path_id', item.path_id)
+      .eq('video_id', videoId)
+      .neq('id', id)
+      .limit(1)
+      .maybeSingle();
+    assertDb(duplicateError);
+    if (duplicate)
+      throw createError('This video is already in the collection.', 409, 'DUPLICATE_LECTURE');
+    const { data, error } = await db
+      .from('path_items')
+      .update({ video_id: videoId })
+      .eq('id', id)
+      .select()
+      .maybeSingle();
+    res.json({ success: true, data: visibleRecord(data, error, 'Lecture') });
+  }),
+);
+learningPathsRouter.patch(
+  '/folders/:id',
+  asyncRoute(async (req, res) => {
+    const { db } = context(req);
+    const { title: name } = z.object({ title: title(100) }).parse(req.body);
+    const { data, error } = await db
+      .from('path_folders')
+      .update({ title: name })
+      .eq('id', recordId.parse(req.params['id']))
+      .select()
+      .maybeSingle();
+    res.json({ success: true, data: visibleRecord(data, error, 'Section') });
+  }),
+);
+learningPathsRouter.delete(
+  '/folders/:id',
+  asyncRoute(async (req, res) => {
+    const { db } = context(req);
+    const { data, error } = await db
+      .from('path_folders')
+      .delete()
+      .eq('id', recordId.parse(req.params['id']))
+      .select('id')
+      .maybeSingle();
+    res.json({ success: true, data: visibleRecord(data, error, 'Section') });
+  }),
+);
 
-/**
- * PATCH /api/learning-paths/items/:itemId/progress
- * Update playback seconds, completion status, skip reason, or remark
- */
-learningPathsRouter.patch('/items/:itemId/progress', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const { itemId } = req.params as { itemId: string };
-    const validated = UpdateLectureProgressSchema.parse(req.body);
-
-    const progress = await learningPathService.updateLectureProgress(user.id, itemId, validated);
-    res.json({ success: true, data: progress });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * POST /api/learning-paths/items/:itemId/replace-video
- * Replace unavailable video with an alternative while preserving structure and notes
- */
-learningPathsRouter.post('/items/:itemId/replace-video', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const { itemId } = req.params as { itemId: string };
-    const { newYoutubeUrl } = req.body as { newYoutubeUrl: string };
-
-    if (!newYoutubeUrl) {
-      res.status(400).json({ success: false, error: { code: 'BAD_REQUEST', message: 'New YouTube URL is required' } });
-      return;
-    }
-
-    const updated = await learningPathService.replaceVideo(itemId, user.id, newYoutubeUrl);
-    res.json({ success: true, data: updated });
-  } catch (err) {
-    next(err);
-  }
-});
-
+learningPathsRouter.get(
+  '/:id',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    res.json({
+      success: true,
+      data: await paths.getPathDetails(db, recordId.parse(req.params['id']), userId),
+    });
+  }),
+);
+learningPathsRouter.patch(
+  '/:id',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    res.json({
+      success: true,
+      data: await paths.updatePath(
+        db,
+        userId,
+        recordId.parse(req.params['id']),
+        UpdateLearningPathSchema.parse(req.body),
+      ),
+    });
+  }),
+);
+learningPathsRouter.post(
+  '/:id/folders',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    res
+      .status(201)
+      .json({
+        success: true,
+        data: await paths.addFolder(
+          recordId.parse(req.params['id']),
+          userId,
+          CreateFolderSchema.parse(req.body),
+          db,
+        ),
+      });
+  }),
+);
+learningPathsRouter.post(
+  '/:id/lectures',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    const id = recordId.parse(req.params['id']);
+    await paths.assertOwner(db, id, userId);
+    const input = AddLectureSchema.parse(req.body);
+    const video = await youtubeService.resolveVideo(input.youtubeUrl);
+    const data = await paths.addVideos(userId, id, input.folderId ?? null, [video], {
+      titles: [input.customTitle || ''],
+    });
+    if (!data.added)
+      throw createError('This video is already in the collection.', 409, 'DUPLICATE_LECTURE');
+    res.status(201).json({ success: true, data });
+  }),
+);
+learningPathsRouter.put(
+  '/:id/order',
+  asyncRoute(async (req, res) => {
+    const { userId } = context(req);
+    const target = recordId.parse(req.params['id']);
+    const { items, folder } = z
+      .object({ items: z.array(recordId).min(1).max(5000), folder: recordId.nullable() })
+      .parse(req.body);
+    const { error } = await supabaseAdmin.rpc('collection_reorder', {
+      owner: userId,
+      target,
+      items,
+      folder,
+    });
+    assertDb(error);
+    res.json({ success: true, data: null });
+  }),
+);
+learningPathsRouter.post(
+  '/:id/duplicate',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    const id = recordId.parse(req.params['id']);
+    await paths.getPathDetails(db, id, userId);
+    const { data, error } = await db.rpc('collection_duplicate', { source: id });
+    res
+      .status(201)
+      .json({ success: true, data: visibleRecord(data, error, 'Learning collection') });
+  }),
+);

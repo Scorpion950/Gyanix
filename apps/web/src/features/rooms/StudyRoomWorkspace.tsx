@@ -1,626 +1,665 @@
-import { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import {
-  BookMarked,
-  Play,
-  Pause,
-  RotateCcw,
-  Users,
-  Mic,
-  MicOff,
-  Video,
-  VideoOff,
-  Paintbrush,
-  Eraser,
-  Save,
-  Send,
-  Clock,
-  Sparkles,
-  ArrowLeft,
-  Loader2,
-  Trash2,
-  Copy,
-  Check,
-  Shield,
-  MessageSquare,
-  Lock,
-} from 'lucide-react';
-import { Button } from '@/components/ui/Button.tsx';
-import { Avatar } from '@/components/ui/Avatar.tsx';
-import { Input } from '@/components/ui/Input.tsx';
-import { Badge } from '@/components/ui/Badge.tsx';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Clipboard, Pause, Play, Plus, Send, Users } from 'lucide-react';
+import { getYouTubeVideoId } from '@gyanix/shared';
+import { apiRequest } from '@/lib/api.ts';
+import { supabase } from '@/lib/supabase.ts';
+import { formatTimestamp } from '@/lib/utils.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
-import { cn } from '@/lib/utils.ts';
-import { toast } from 'sonner';
+import { YouTubePlayer, type YouTubePlayerHandle } from '@/components/video/YouTubePlayer.tsx';
+import { Button } from '@/components/ui/Button.tsx';
+import { Card } from '@/components/ui/Card.tsx';
+import { Input } from '@/components/ui/Input.tsx';
+import type { Person } from '@/features/profile/usePeopleSearch.ts';
+import { roomPosition, type PlaybackState } from './playback.ts';
 
-interface RoomDetails {
+type Point = [number, number];
+type Stroke = { points: Point[] };
+type Room = PlaybackState & {
   id: string;
   name: string;
   topic: string;
-  join_code?: string;
-  access_code?: string | null;
-  is_private?: boolean;
-  current_video_url?: string | null;
-  current_timestamp_seconds: number;
-  is_video_playing: boolean;
-  max_participants: number;
-  whiteboard_data?: any;
+  description?: string;
   host_id: string;
-  host?: {
-    username: string;
-    display_name: string;
-    avatar_url?: string | null;
-  };
-  participants: Array<{
-    user_id: string;
-    is_muted: boolean;
-    is_video_on: boolean;
-    user?: {
-      username: string;
-      display_name: string;
-      avatar_url?: string | null;
-    };
-  }>;
-}
+  join_code: string;
+  current_video_url: string | null;
+  allow_participant_control: boolean;
+  playback_version: number;
+  queue: string[];
+  participants: { user_id: string; name: string }[];
+  whiteboard_data?: { strokes?: Stroke[] };
+};
+type Message = { id: string; sender_id: string; name: string; content: string; created_at: string };
+type Update = {
+  timestampSeconds: number;
+  isPlaying: boolean;
+  currentVideoUrl?: string;
+  queue?: string[];
+};
 
 export function StudyRoomWorkspace() {
-  const { id } = useParams<{ id: string }>();
+  const { id } = useParams();
+  return id ? <RoomPage id={id} key={id} /> : null;
+}
+
+function RoomPage({ id }: { id: string }) {
+  const userId = useAuthStore((state) => state.session?.user.id);
+  const cache = useQueryClient();
   const navigate = useNavigate();
-  const { session } = useAuthStore();
+  const [videoInput, setVideoInput] = useState('');
+  const [message, setMessage] = useState('');
+  const [invite, setInvite] = useState('');
+  const [notice, setNotice] = useState('');
+  const [tab, setTab] = useState<'watch' | 'board'>('watch');
+  const [localClock, setLocalClock] = useState(Date.now);
+  const [duration, setDuration] = useState(0);
+  const [seek, setSeek] = useState<string | null>(null);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const player = useRef<YouTubePlayerHandle | null>(null);
+  const roomRef = useRef<Room>();
+  const key = ['study-room', id];
+  const chatKey = ['room-chat', id];
+  const endpoint = `/rooms/${id}`;
+  const query = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => apiRequest<Room>(endpoint, { signal }),
+    refetchInterval: 5000,
+    retry: false,
+  });
+  const room = query.data;
+  roomRef.current = room;
+  const chat = useQuery({
+    queryKey: chatKey,
+    queryFn: ({ signal }) => apiRequest<Message[]>(`${endpoint}/chat`, { signal }),
+    enabled: Boolean(room),
+    refetchInterval: 12_000,
+  });
+  const host = Boolean(userId && userId === room?.host_id);
+  const canControl = host || !!room?.allow_participant_control;
+  const friends = useQuery({
+    queryKey: ['room-eligible-friends'],
+    enabled: host,
+    queryFn: ({ signal }) => apiRequest<Person[]>('/users/friends', { signal }),
+  });
+  const activeVideo = room?.current_video_url ? getYouTubeVideoId(room.current_video_url) : null;
 
-  const [room, setRoom] = useState<RoomDetails | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'video' | 'whiteboard'>('video');
-
-  // Media Controls (Mock WebRTC mesh controls)
-  const [isMicOn, setIsMicOn] = useState(true);
-  const [isVideoOn, setIsVideoOn] = useState(false);
-
-  // Video State & URL changer for Watch Together
-  const [videoInputUrl, setVideoInputUrl] = useState('');
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [videoTimestamp, setVideoTimestamp] = useState(0);
-
-  // In-room chat with global & private recipient targeting
-  const [chatTarget, setChatTarget] = useState<'global' | string>('global');
-  const [chatMessages, setChatMessages] = useState<
-    Array<{
-      id: string;
-      sender: string;
-      text: string;
-      isPrivate?: boolean | undefined;
-      targetName?: string | undefined;
-      timestamp?: string | undefined;
-    }>
-  >([
-    { id: '1', sender: 'System', text: 'Welcome to the collaborative study room!' },
-  ]);
-  const [chatInput, setChatInput] = useState('');
-
-  // Whiteboard Canvas State
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [drawColor, setDrawColor] = useState('#2563EB');
-  const [brushSize, setBrushSize] = useState(3);
-  const [tool, setTool] = useState<'brush' | 'eraser'>('brush');
+  function reconcile(state: Room, instance: YouTubePlayerHandle, force = false) {
+    const expected = roomPosition(state, Date.now(), instance.getDuration());
+    if (force || Math.abs(instance.getCurrentTime() - expected) > 2.5)
+      instance.seekTo(expected, true);
+    const status = instance.getPlayerState();
+    if (state.is_video_playing && status !== 1 && status !== 3) instance.playVideo();
+    if (!state.is_video_playing && (status === 1 || status === 3)) instance.pauseVideo();
+  }
 
   useEffect(() => {
-    if (id) {
-      loadRoom(id);
-    }
-  }, [id]);
-
-  const loadRoom = async (roomId: string) => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/rooms/${roomId}`);
-      const data = await res.json();
-      if (data.success && data.data) {
-        setRoom(data.data);
-        setIsPlaying(data.data.is_video_playing);
-        setVideoTimestamp(data.data.current_timestamp_seconds);
-      } else {
-        toast.error('Study room not found');
-      }
-    } catch {
-      toast.error('Failed to load study room');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLeave = async () => {
-    if (!id) return;
-    try {
-      await fetch(`/api/rooms/${id}/leave`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${session?.access_token}` },
-      });
-    } catch {
-      // Leave gracefully
-    }
-    navigate('/rooms');
-  };
-
-  const handleLoadVideo = async () => {
-    if (!videoInputUrl.trim() || !id) return;
-    const url = videoInputUrl.trim();
-    setRoom((prev) => (prev ? { ...prev, current_video_url: url } : null));
-
-    try {
-      await fetch(`/api/rooms/${id}/sync`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token}`,
-        },
-        body: JSON.stringify({
-          currentVideoUrl: url,
-          timestampSeconds: 0,
-          isPlaying: true,
-        }),
-      });
-      toast.success('Video loaded! Watching together.');
-      setVideoInputUrl('');
-    } catch {
-      toast.error('Failed to sync video');
-    }
-  };
-
-  const handleSendChat = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chatInput.trim()) return;
-
-    const isPrivate = chatTarget !== 'global';
-    const targetPeer = room?.participants?.find((p) => p.user_id === chatTarget);
-    const targetName = isPrivate
-      ? targetPeer?.user?.display_name || targetPeer?.user?.username || 'Peer'
-      : undefined;
-
-    const newMsg = {
-      id: Math.random().toString(),
-      sender: 'You',
-      text: chatInput.trim(),
-      isPrivate: isPrivate ? true : undefined,
-      targetName: targetName || undefined,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    if (!userId) return;
+    const refresh = () => {
+      void cache.invalidateQueries({ queryKey: ['study-room', id] });
     };
-
-    setChatMessages((prev) => [...prev, newMsg]);
-    setChatInput('');
-
-    // Save to localStorage for Messages page sync (/messages)
-    try {
-      const roomConvs = JSON.parse(localStorage.getItem('gyanix_room_conversations') || '[]');
-      const convTitle = isPrivate
-        ? `DM: ${targetName} (${room?.name || 'Study Room'})`
-        : `Study Room: ${room?.name || 'Room'}`;
-      const convId = isPrivate ? `room-dm-${chatTarget}` : `room-${id}`;
-      const existingConvIdx = roomConvs.findIndex((c: any) => c.id === convId);
-      const convObj = {
-        id: convId,
-        type: isPrivate ? 'direct' : 'group',
-        title: convTitle,
-        updated_at: new Date().toISOString(),
-        otherUser: isPrivate ? targetPeer?.user : null,
-        latestMessage: {
-          id: newMsg.id,
-          content: newMsg.text,
-          created_at: new Date().toISOString(),
+    const channel = supabase
+      .channel(`study-room:${id}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'study_rooms', filter: `id=eq.${id}` },
+        (payload) => {
+          cache.setQueryData<Room>(['study-room', id], (previous) => {
+            if (!previous || Number(payload.new['playback_version']) < previous.playback_version)
+              return previous;
+            return { ...previous, ...payload.new };
+          });
+          refresh();
         },
-      };
-      if (existingConvIdx >= 0) {
-        roomConvs[existingConvIdx] = convObj;
-      } else {
-        roomConvs.unshift(convObj);
-      }
-      localStorage.setItem('gyanix_room_conversations', JSON.stringify(roomConvs));
-
-      const msgList = JSON.parse(localStorage.getItem(`gyanix_conv_msgs_${convId}`) || '[]');
-      msgList.push({
-        id: newMsg.id,
-        conversation_id: convId,
-        sender_id: session?.user?.id || 'me',
-        content: newMsg.text,
-        is_pinned: false,
-        created_at: new Date().toISOString(),
-        sender: {
-          id: session?.user?.id || 'me',
-          username: session?.user?.email?.split('@')[0] || 'me',
-          display_name: 'You',
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'room_participants',
+          filter: `room_id=eq.${id}`,
         },
+        refresh,
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'room_messages', filter: `room_id=eq.${id}` },
+        () => {
+          void cache.invalidateQueries({ queryKey: ['room-chat', id] });
+        },
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') refresh();
       });
-      localStorage.setItem(`gyanix_conv_msgs_${convId}`, JSON.stringify(msgList));
-    } catch {}
-  };
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [cache, id, userId]);
 
-  // Whiteboard Canvas Drawing Logic
-  const startDrawing = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  useEffect(() => {
+    if (tab !== 'watch') return;
+    const clock = window.setInterval(() => setLocalClock(Date.now()), 1000);
+    const drift = window.setInterval(() => {
+      if (roomRef.current && player.current) reconcile(roomRef.current, player.current);
+    }, 5500);
+    return () => {
+      window.clearInterval(clock);
+      window.clearInterval(drift);
+      player.current = null;
+    };
+  }, [tab, activeVideo]);
 
-    const rect = canvas.getBoundingClientRect();
-    ctx.beginPath();
-    ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
-    setIsDrawing(true);
-  };
+  useEffect(() => {
+    const current = roomRef.current;
+    if (current && player.current && tab === 'watch') reconcile(current, player.current, true);
+  }, [room?.playback_version, tab]);
 
-  const draw = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawing) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const rect = canvas.getBoundingClientRect();
-    ctx.lineWidth = brushSize;
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = tool === 'eraser' ? '#FFFFFF' : drawColor;
-    ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
-    ctx.stroke();
-  };
-
-  const stopDrawing = () => {
-    if (!isDrawing) return;
-    setIsDrawing(false);
-  };
-
-  const clearCanvas = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-  };
-
-  const extractYouTubeId = (url?: string | null): string | null => {
-    if (!url) return null;
-    const match = url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/);
-    return match && match[1] ? match[1] : null;
-  };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-96">
-        <Loader2 className="w-8 h-8 text-primary animate-spin" />
-      </div>
-    );
+  const update = useMutation({
+    mutationFn: (input: Update) =>
+      apiRequest<Room>(`${endpoint}/sync`, {
+        method: 'POST',
+        body: JSON.stringify({ ...input, expectedVersion: room?.playback_version }),
+      }),
+    onSuccess: (updated) => {
+      cache.setQueryData<Room>(key, (previous) =>
+        previous && updated.playback_version >= previous.playback_version
+          ? { ...previous, ...updated, participants: previous.participants }
+          : previous,
+      );
+      setSeek(null);
+    },
+    onError: () => void cache.invalidateQueries({ queryKey: key }),
+  });
+  const action = useMutation({
+    mutationFn: ({ route, values }: { route: string; values?: unknown }) =>
+      apiRequest(`${endpoint}/${route}`, { method: 'POST', body: JSON.stringify(values ?? {}) }),
+    onSuccess: (_, { route }) => {
+      if (route === 'leave') {
+        void cache.invalidateQueries({ queryKey: ['study-rooms'] });
+        navigate('/rooms');
+      }
+      if (route === 'chat') {
+        setMessage('');
+        void cache.invalidateQueries({ queryKey: chatKey });
+      }
+      if (route === 'invite') {
+        setInvite('');
+        setNotice('Invitation sent.');
+      }
+    },
+  });
+  const elapsed = room ? Math.floor(roomPosition(room, localClock, duration)) : 0;
+  function setVideo(idToPlay: string, queue: string[]) {
+    update.mutate({
+      currentVideoUrl: `https://youtu.be/${idToPlay}`,
+      timestampSeconds: 0,
+      isPlaying: false,
+      queue,
+    });
   }
-
-  if (!room) {
-    return (
-      <div className="p-8 text-center text-text-muted">
-        <p>Room not available.</p>
-        <Button onClick={() => navigate('/rooms')} className="mt-4">
-          Back to Study Rooms
-        </Button>
-      </div>
-    );
+  function submitVideo(addToQueue: boolean) {
+    const videoId = getYouTubeVideoId(videoInput);
+    if (!room || !videoId) {
+      setNotice('Enter a valid YouTube video link.');
+      return;
+    }
+    setNotice('');
+    if (addToQueue && activeVideo) {
+      if (room.queue.includes(videoId) || activeVideo === videoId) {
+        setNotice('That lecture is already in the room queue.');
+        return;
+      }
+      update.mutate({
+        queue: [...room.queue, videoId],
+        timestampSeconds: elapsed,
+        isPlaying: room.is_video_playing,
+      });
+    } else
+      setVideo(
+        videoId,
+        room.queue.filter((video) => video !== videoId),
+      );
+    setVideoInput('');
   }
-
-  const ytId = extractYouTubeId(room.current_video_url);
 
   return (
-    <div className="max-w-[1600px] mx-auto px-4 py-4 space-y-4">
-      {/* Top Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-border">
-        <div className="flex items-center gap-3">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleLeave}
-            className="text-xs text-text-secondary"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 mr-1" />
-            Exit Room
-          </Button>
-
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-lg font-bold text-text">{room.name}</h1>
-              <Badge variant="outline" className="text-[10px] text-primary">
-                {room.topic}
-              </Badge>
-              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-subtle border border-border text-xs font-mono">
-                <span className="text-text-muted">Code:</span>
-                <strong className="text-primary font-bold">{room.join_code || `GYN-${room.id.slice(0, 4).toUpperCase()}`}</strong>
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(room.join_code || `GYN-${room.id.slice(0, 4).toUpperCase()}`);
-                    toast.success('Room code copied to clipboard!');
-                  }}
-                  className="hover:text-primary transition-colors ml-1 p-0.5"
-                  title="Copy Join Code"
-                >
-                  <Copy size={12} />
-                </button>
-              </div>
-              {room.is_private && (
-                <Badge variant="outline" className="text-[10px] text-amber-500 flex items-center gap-1">
-                  <Lock size={10} /> Private Room
-                </Badge>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Mode Selector & Media Toggles */}
-        <div className="flex items-center gap-3">
-          <div className="flex rounded-lg border border-border bg-surface p-1">
-            <button
-              onClick={() => setActiveTab('video')}
-              className={`px-3 py-1 rounded text-xs font-semibold transition-colors ${
-                activeTab === 'video'
-                  ? 'bg-primary text-white'
-                  : 'text-text-secondary hover:text-text'
-              }`}
-            >
-              Watch Together
-            </button>
-            <button
-              onClick={() => setActiveTab('whiteboard')}
-              className={`px-3 py-1 rounded text-xs font-semibold transition-colors ${
-                activeTab === 'whiteboard'
-                  ? 'bg-primary text-white'
-                  : 'text-text-secondary hover:text-text'
-              }`}
-            >
-              Collaborative Whiteboard
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 border-l border-border pl-3">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsMicOn(!isMicOn)}
-              className={isMicOn ? 'text-text' : 'text-danger'}
-            >
-              {isMicOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsVideoOn(!isVideoOn)}
-              className={isVideoOn ? 'text-primary' : 'text-text-muted'}
-            >
-              {isVideoOn ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Grid: Left Stage (9 cols) + Right Peer Strip & Chat (3 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Stage (9 cols) */}
-        <div className="lg:col-span-8 rounded-xl border border-border bg-surface overflow-hidden flex flex-col h-[680px]">
-          {activeTab === 'video' ? (
-            <div className="flex-1 flex flex-col justify-between bg-black">
-              {/* In-Room Watch Together URL Bar */}
-              <div className="p-2 bg-surface border-b border-border flex items-center gap-2">
-                <Video className="w-4 h-4 text-primary shrink-0" />
-                <Input
-                  placeholder="Paste YouTube link to change or watch video together with peers..."
-                  value={videoInputUrl}
-                  onChange={(e) => setVideoInputUrl(e.target.value)}
-                  className="text-xs h-8 bg-background"
-                />
-                <Button
-                  size="sm"
-                  onClick={handleLoadVideo}
-                  disabled={!videoInputUrl.trim()}
-                  className="h-8 px-3 text-xs bg-primary text-white shrink-0"
-                >
-                  Load Video
-                </Button>
-              </div>
-
-              {ytId ? (
-                <div className="relative w-full h-full aspect-video">
-                  <iframe
-                    src={`https://www.youtube-nocookie.com/embed/${ytId}?enablejsapi=1&origin=${window.location.origin}`}
-                    title="Watch Together Player"
-                    className="w-full h-full border-none"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
-                </div>
-              ) : (
-                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-text-muted">
-                  <Play className="w-12 h-12 mb-3 text-text-muted/60" />
-                  <p className="text-sm font-semibold">No video loaded in this room.</p>
-                  <p className="text-xs text-text-secondary mt-1">
-                    Paste any YouTube video link in the bar above to watch together.
-                  </p>
-                </div>
-              )}
-            </div>
-          ) : (
-            /* Whiteboard Canvas Stage */
-            <div className="flex-1 flex flex-col bg-[#121723]">
-              {/* Whiteboard Toolbar */}
-              <div className="p-2 border-b border-border flex items-center justify-between text-xs bg-surface-subtle">
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setTool('brush')}
-                    className={`p-1.5 rounded ${tool === 'brush' ? 'bg-primary/10 text-primary' : 'text-text-muted'}`}
-                    title="Brush"
-                  >
-                    <Paintbrush className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => setTool('eraser')}
-                    className={`p-1.5 rounded ${tool === 'eraser' ? 'bg-primary/10 text-primary' : 'text-text-muted'}`}
-                    title="Eraser"
-                  >
-                    <Eraser className="w-4 h-4" />
-                  </button>
-
-                  <div className="flex items-center gap-1 border-l border-border pl-2">
-                    {['#2563EB', '#7C3AED', '#0D9488', '#EA580C', '#DC2626', '#0F1424'].map((col) => (
-                      <button
-                        key={col}
-                        onClick={() => {
-                          setDrawColor(col);
-                          setTool('brush');
-                        }}
-                        className={`w-4 h-4 rounded-full border ${drawColor === col ? 'ring-2 ring-primary ring-offset-1' : ''}`}
-                        style={{ backgroundColor: col }}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={clearCanvas}
-                    className="p-1.5 rounded text-text-muted hover:text-danger transition-colors"
-                    title="Clear Canvas"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Canvas Element */}
-              <div className="flex-1 relative overflow-hidden cursor-crosshair">
-                <canvas
-                  ref={canvasRef}
-                  width={900}
-                  height={620}
-                  onMouseDown={startDrawing}
-                  onMouseMove={draw}
-                  onMouseUp={stopDrawing}
-                  onMouseLeave={stopDrawing}
-                  className="w-full h-full block"
-                />
-              </div>
-            </div>
+    <div className="workspace-page">
+      <header className="workspace-page-header">
+        <div>
+          <Link className="text-primary" to="/rooms">
+            Study Rooms
+          </Link>
+          <h1 className="mt-2 break-words">{room?.name ?? 'Study room'}</h1>
+          {room && (
+            <p>
+              {room.topic}
+              {room.description ? ` · ${room.description}` : ''}
+            </p>
           )}
         </div>
-
-        {/* Right Column (4 cols): WebRTC Peer Strip + Room Chat */}
-        <div className="lg:col-span-4 rounded-xl border border-border bg-surface flex flex-col h-[680px] overflow-hidden">
-          {/* Peer Mesh Strip */}
-          <div className="p-4 border-b border-border bg-surface-subtle/40 space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold uppercase tracking-wider text-text-muted flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-primary" />
-                Mesh Participants ({room.participants?.length || 1}/6)
-              </span>
-              <span className="text-[10px] text-text-muted">Low Latency</span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {/* Host/Self Card */}
-              <div className="p-2.5 rounded-lg border border-border bg-surface text-center space-y-1">
-                <Avatar
-                  src={room.host?.avatar_url || undefined}
-                  alt="Host"
-                  size="sm"
-                  className="mx-auto"
-                />
-                <span className="text-[10px] font-bold text-text block truncate">
-                  {room.host?.display_name || 'Host'}
-                </span>
-                <span className="text-[9px] text-success block">Active</span>
-              </div>
-
-              {/* Other Peers */}
-              {room.participants
-                ?.filter((p) => p.user_id !== room.host_id)
-                .map((peer, idx) => (
-                  <div key={idx} className="p-2.5 rounded-lg border border-border bg-surface text-center space-y-1">
-                    <Avatar
-                      src={peer.user?.avatar_url || undefined}
-                      alt={peer.user?.display_name || 'Peer'}
-                      size="sm"
-                      className="mx-auto"
-                    />
-                    <span className="text-[10px] font-bold text-text block truncate">
-                      {peer.user?.display_name || 'Peer'}
-                    </span>
-                    <span className="text-[9px] text-text-muted block">Listening</span>
-                  </div>
-                ))}
-            </div>
-          </div>
-
-          {/* In-Room Realtime Chat */}
-          <div className="flex-1 flex flex-col justify-between overflow-hidden">
-            {/* Chat Target / Recipient Selector */}
-            <div className="p-2 border-b border-border bg-surface-subtle flex items-center gap-2 text-2xs">
-              <span className="text-text-muted font-medium shrink-0">Send to:</span>
-              <select
-                value={chatTarget}
-                onChange={(e) => setChatTarget(e.target.value)}
-                className="h-6 px-2 rounded bg-surface border border-border text-text font-medium text-2xs flex-1 focus:outline-none focus:ring-1 focus:ring-primary"
+        {room && (
+          <Button
+            variant="secondary"
+            disabled={action.isPending}
+            onClick={() => action.mutate({ route: 'leave' })}
+          >
+            Leave room
+          </Button>
+        )}
+      </header>
+      {query.isPending && <p role="status">Connecting to the study room…</p>}
+      {query.error && (
+        <p role="alert" className="text-danger">
+          {query.error.message}{' '}
+          <Link to="/rooms" className="font-semibold underline">
+            Find or join a room
+          </Link>
+        </p>
+      )}
+      {room && !query.isError && (
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(250px,1fr)]">
+          <div className="min-w-0 space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant={tab === 'watch' ? 'default' : 'secondary'}
+                aria-pressed={tab === 'watch'}
+                onClick={() => setTab('watch')}
               >
-                <option value="global">🌐 Everyone (Global Room)</option>
-                {room.participants
-                  ?.filter((p) => p.user_id !== session?.user?.id)
-                  .map((p, idx) => (
-                    <option key={idx} value={p.user_id}>
-                      🔒 DM: {p.user?.display_name || p.user?.username || 'Peer'}
-                    </option>
-                  ))}
-              </select>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-              {chatMessages.map((msg) => (
-                <div key={msg.id} className="space-y-0.5">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-bold text-text text-[11px]">{msg.sender}</span>
-                    {msg.isPrivate ? (
-                      <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-amber-500/10 text-amber-500 border border-amber-500/20">
-                        Private to {msg.targetName || 'Peer'}
-                      </span>
-                    ) : (
-                      <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-primary/10 text-primary border border-primary/20">
-                        Global
-                      </span>
-                    )}
-                    {msg.timestamp && (
-                      <span className="text-[9px] text-text-muted">{msg.timestamp}</span>
-                    )}
-                  </div>
-                  <div
-                    className={cn(
-                      'p-2 rounded-lg text-xs leading-relaxed',
-                      msg.isPrivate
-                        ? 'bg-amber-500/5 border border-amber-500/20 text-text font-medium'
-                        : 'bg-surface-subtle text-text-secondary'
-                    )}
-                  >
-                    {msg.text}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Chat Input */}
-            <form onSubmit={handleSendChat} className="p-3 border-t border-border flex items-center gap-2">
-              <Input
-                placeholder={
-                  chatTarget === 'global'
-                    ? 'Message everyone in room...'
-                    : `Send private DM...`
-                }
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                className="text-xs h-8"
-              />
-              <Button type="submit" size="sm" className="h-8 px-3 bg-primary text-white text-xs shrink-0">
-                <Send className="w-3.5 h-3.5" />
+                Watch together
               </Button>
-            </form>
+              <Button
+                type="button"
+                variant={tab === 'board' ? 'default' : 'secondary'}
+                aria-pressed={tab === 'board'}
+                onClick={() => setTab('board')}
+              >
+                Whiteboard
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(room.join_code)
+                    .then(() => setNotice('Room code copied.'))
+                    .catch(() => setNotice(`Room code: ${room.join_code}`));
+                }}
+              >
+                <Clipboard size={16} />
+                Copy room code
+              </Button>
+            </div>
+            {tab === 'watch' ? (
+              <>
+                {activeVideo ? (
+                  <YouTubePlayer
+                    key={activeVideo}
+                    videoId={activeVideo}
+                    title="Shared study room video"
+                    controls={false}
+                    startAt={elapsed}
+                    onReady={(instance) => {
+                      player.current = instance;
+                      setDuration(Math.floor(instance.getDuration() || 0));
+                      reconcile(room, instance, true);
+                    }}
+                    onAutoplayBlocked={() => setAutoplayBlocked(true)}
+                    onState={(state, instance) => {
+                      if (state === 1) {
+                        setAutoplayBlocked(false);
+                        setDuration(Math.floor(instance.getDuration() || 0));
+                      }
+                      if (state === 0 && canControl && room.is_video_playing && !update.isPending) {
+                        const next = room.queue[0];
+                        if (next) setVideo(next, room.queue.slice(1));
+                        else
+                          update.mutate({
+                            isPlaying: false,
+                            timestampSeconds: Math.floor(instance.getDuration() || elapsed),
+                          });
+                      }
+                    }}
+                  />
+                ) : (
+                  <Card className="p-6 text-text-muted">
+                    {canControl
+                      ? 'Choose a YouTube video to start watching together.'
+                      : 'Waiting for the host to choose a video.'}
+                  </Card>
+                )}
+                {autoplayBlocked && activeVideo && (
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      if (player.current) reconcile(room, player.current, true);
+                      setAutoplayBlocked(false);
+                    }}
+                  >
+                    Enable synchronized playback
+                  </Button>
+                )}
+                {activeVideo && canControl && (
+                  <Card className="p-3">
+                    <form
+                      className="flex flex-wrap items-end gap-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!update.isPending)
+                          update.mutate({
+                            timestampSeconds: Number(seek ?? elapsed),
+                            isPlaying: room.is_video_playing,
+                          });
+                      }}
+                    >
+                      <Button
+                        type="button"
+                        disabled={update.isPending}
+                        onClick={() =>
+                          update.mutate({
+                            timestampSeconds: elapsed,
+                            isPlaying: !room.is_video_playing,
+                          })
+                        }
+                      >
+                        {room.is_video_playing ? <Pause size={16} /> : <Play size={16} />}
+                        {room.is_video_playing ? 'Pause for all' : 'Play for all'}
+                      </Button>
+                      <label className="grid gap-1">
+                        Position (seconds)
+                        <Input
+                          className="w-28"
+                          type="number"
+                          min={0}
+                          max={duration || 86400}
+                          value={seek ?? elapsed}
+                          onChange={(event) => setSeek(event.target.value)}
+                        />
+                      </label>
+                      <Button type="submit" variant="secondary" disabled={update.isPending}>
+                        Seek
+                      </Button>
+                    </form>
+                  </Card>
+                )}
+                {activeVideo && (
+                  <p className="font-mono text-sm text-text-muted">
+                    {formatTimestamp(elapsed)} {duration > 0 && `/ ${formatTimestamp(duration)}`}{' '}
+                    {!canControl && <span>· Host controls playback</span>}
+                  </p>
+                )}
+                {canControl && (
+                  <Card className="space-y-3 p-4">
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!update.isPending) submitVideo(false);
+                      }}
+                      className="space-y-2"
+                    >
+                      <label className="grid gap-1">
+                        YouTube video link
+                        <Input
+                          value={videoInput}
+                          onChange={(event) => setVideoInput(event.target.value)}
+                          maxLength={450}
+                          required
+                        />
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="submit" disabled={!videoInput.trim() || update.isPending}>
+                          Select video
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={
+                            !videoInput.trim() || update.isPending || room.queue.length >= 100
+                          }
+                          onClick={() => submitVideo(true)}
+                        >
+                          <Plus size={16} />
+                          Add to queue
+                        </Button>
+                      </div>
+                    </form>
+                  </Card>
+                )}
+                <Card className="space-y-2 p-4">
+                  <h2 className="font-bold">Shared queue</h2>
+                  {!room.queue.length && <p className="text-text-muted">No videos are queued.</p>}
+                  <ol className="space-y-2">
+                    {room.queue.map((video, index) => (
+                      <li key={video} className="flex flex-wrap items-center justify-between gap-2">
+                        <a
+                          className="text-primary"
+                          href={`https://www.youtube.com/watch?v=${video}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          YouTube video {index + 1}
+                        </a>
+                        {canControl && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={update.isPending}
+                            onClick={() =>
+                              setVideo(
+                                video,
+                                room.queue.filter((item) => item !== video),
+                              )
+                            }
+                          >
+                            Select now
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                </Card>
+              </>
+            ) : (
+              <Whiteboard
+                room={room}
+                host={host}
+                onSave={(whiteboardData) =>
+                  apiRequest(`${endpoint}/whiteboard`, {
+                    method: 'POST',
+                    body: JSON.stringify({ whiteboardData }),
+                  }).then(() => cache.invalidateQueries({ queryKey: key }))
+                }
+              />
+            )}
+            {(notice || update.error) && (
+              <p role="status" className={update.error ? 'text-danger' : 'text-text-secondary'}>
+                {update.error?.message || notice}
+              </p>
+            )}
+          </div>
+          <div className="min-w-0 space-y-4">
+            <Card className="space-y-2 p-4">
+              <h2 className="flex items-center gap-2 font-bold">
+                <Users size={16} />
+                Participants
+              </h2>
+              <ul>
+                {room.participants.map((person) => (
+                  <li key={person.user_id} className="py-1">
+                    {person.name}
+                    {person.user_id === room.host_id && (
+                      <span className="ml-2 text-text-muted">Host</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {host && (
+                <form
+                  className="flex flex-wrap items-end gap-2 border-t border-border pt-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (invite && !action.isPending)
+                      action.mutate({ route: 'invite', values: { recipient: invite } });
+                  }}
+                >
+                  <label className="grid min-w-0 flex-1 gap-1">
+                    Invite a friend
+                    <select
+                      className="workspace-select"
+                      value={invite}
+                      onChange={(event) => setInvite(event.target.value)}
+                    >
+                      <option value="">Choose a friend</option>
+                      {friends.data?.map((person) => (
+                        <option key={person.auth_user_id} value={person.auth_user_id}>
+                          {person.display_name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Button type="submit" size="sm" disabled={!invite || action.isPending}>
+                    Invite
+                  </Button>
+                </form>
+              )}
+            </Card>
+            <Card className="space-y-3 p-4">
+              <h2 className="font-bold">Room chat</h2>
+              <ul className="max-h-72 space-y-3 overflow-y-auto">
+                {chat.data?.map((item) => (
+                  <li key={item.id}>
+                    <div className="flex flex-wrap gap-2">
+                      <strong>{item.name}</strong>
+                      <time dateTime={item.created_at} className="text-sm text-text-muted">
+                        {new Date(item.created_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </time>
+                    </div>
+                    <p className="whitespace-pre-wrap break-words">{item.content}</p>
+                  </li>
+                ))}
+              </ul>
+              {chat.isSuccess && !chat.data.length && (
+                <p className="text-text-muted">No messages yet.</p>
+              )}
+              {(chat.error || action.error) && (
+                <p role="alert" className="text-danger">
+                  {action.error?.message || chat.error?.message}
+                </p>
+              )}
+              <form
+                className="space-y-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (message.trim() && !action.isPending)
+                    action.mutate({ route: 'chat', values: { content: message } });
+                }}
+              >
+                <textarea
+                  className="workspace-textarea min-h-16 w-full"
+                  maxLength={2500}
+                  aria-label="Room message or resource link"
+                  value={message}
+                  onChange={(event) => setMessage(event.target.value)}
+                />
+                <Button type="submit" size="sm" disabled={!message.trim() || action.isPending}>
+                  <Send size={15} />
+                  Send
+                </Button>
+              </form>
+            </Card>
           </div>
         </div>
-      </div>
+      )}
     </div>
+  );
+}
+
+function Whiteboard({
+  room,
+  host,
+  onSave,
+}: {
+  room: Room;
+  host: boolean;
+  onSave: (change: { stroke: Stroke } | { clear: true }) => Promise<unknown>;
+}) {
+  const [stroke, setStroke] = useState<Stroke | null>(null);
+  const drawing = useRef<Stroke | null>(null);
+  const saved = room.whiteboard_data?.strokes ?? [];
+  const save = useMutation({ mutationFn: onSave });
+  function point(event: React.PointerEvent<SVGSVGElement>): Point {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return [
+      Math.max(0, Math.min(1, (event.clientX - rect.x) / rect.width)),
+      Math.max(0, Math.min(1, (event.clientY - rect.y) / rect.height)),
+    ];
+  }
+  return (
+    <Card className="space-y-3 p-4">
+      <div className="flex items-center justify-between">
+        <h2 className="font-bold">Shared whiteboard</h2>
+        {host && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!saved.length || save.isPending}
+            onClick={() => {
+              if (window.confirm('Clear the shared whiteboard?')) save.mutate({ clear: true });
+            }}
+          >
+            Clear board
+          </Button>
+        )}
+      </div>
+      <svg
+        role="img"
+        aria-label="Shared drawing board"
+        viewBox="0 0 1000 550"
+        preserveAspectRatio="none"
+        className="aspect-[20/11] min-h-40 w-full touch-none rounded-control border border-border bg-surface-subtle text-primary"
+        onPointerDown={(event) => {
+          if (save.isPending || event.button !== 0) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drawing.current = { points: [point(event)] };
+          setStroke(drawing.current);
+        }}
+        onPointerMove={(event) => {
+          const path = drawing.current;
+          if (!path || path.points.length >= 400) return;
+          drawing.current = { points: [...path.points, point(event)] };
+          setStroke(drawing.current);
+        }}
+        onPointerUp={() => {
+          if (drawing.current) save.mutate({ stroke: drawing.current });
+          drawing.current = null;
+          setStroke(null);
+        }}
+        onPointerCancel={() => {
+          drawing.current = null;
+          setStroke(null);
+        }}
+      >
+        {[...saved, ...(stroke ? [stroke] : [])].map((path, index) => (
+          <polyline
+            key={index}
+            points={path.points.map(([x, y]) => `${x * 1000},${y * 550}`).join(' ')}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={3}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
+      </svg>
+      {save.error && (
+        <p role="alert" className="text-danger">
+          {save.error.message}
+        </p>
+      )}
+    </Card>
   );
 }

@@ -1,3 +1,4 @@
+import { supabase } from '@/lib/supabase.ts';
 import { useState, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck, ExternalLink } from 'lucide-react';
@@ -25,6 +26,30 @@ export function NotificationBell() {
   const apiUrl = import.meta.env['VITE_API_URL'] || '/api';
   const token = session?.access_token;
 
+  const userId = session?.user.id;
+  useEffect(() => {
+    if (!userId) return;
+    const channel = supabase
+      .channel(`notification-bell:${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+          void queryClient.invalidateQueries({ queryKey: ['notifications-list'] });
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [queryClient, userId]);
+
   // Unread count
   const { data: countData } = useQuery({
     queryKey: ['notifications-unread-count'],
@@ -33,7 +58,7 @@ export function NotificationBell() {
       const res = await fetch(`${apiUrl}/notifications/unread-count`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const json = await res.json() as { success: boolean; data?: { count: number } };
+      const json = (await res.json()) as { success: boolean; data?: { count: number } };
       return json.data?.count ?? 0;
     },
     enabled: !!token,
@@ -48,7 +73,10 @@ export function NotificationBell() {
       const res = await fetch(`${apiUrl}/notifications?limit=30`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const json = await res.json() as { success: boolean; data?: { notifications: NotificationItem[] } };
+      const json = (await res.json()) as {
+        success: boolean;
+        data?: { notifications: NotificationItem[] };
+      };
       return json.data?.notifications ?? [];
     },
     enabled: isOpen && !!token,
@@ -148,7 +176,9 @@ export function NotificationBell() {
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-surface">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-heading font-semibold text-text-default">Notifications</span>
+              <span className="text-xs font-heading font-semibold text-text-default">
+                Notifications
+              </span>
               {unreadCount > 0 && (
                 <span className="text-2xs font-mono px-1.5 py-0.2 rounded-full bg-primary/10 text-primary">
                   {unreadCount}
@@ -234,10 +264,7 @@ function NotificationRow({ item, onClick }: { item: NotificationItem; onClick: (
           </p>
         )}
       </div>
-      {item.action_url && (
-        <ExternalLink size={12} className="text-text-muted flex-shrink-0 mt-1" />
-      )}
+      {item.action_url && <ExternalLink size={12} className="text-text-muted flex-shrink-0 mt-1" />}
     </button>
   );
 }
-

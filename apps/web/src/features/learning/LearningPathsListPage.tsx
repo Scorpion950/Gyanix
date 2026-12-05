@@ -1,3 +1,5 @@
+import { CollectionImporter } from './CollectionImporter.tsx';
+import { apiRequest } from '@/lib/api.ts';
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -51,23 +53,21 @@ export function LearningPathsListPage() {
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newVisibility, setNewVisibility] = useState<PathVisibility>('private');
-  const [playlistUrl, setPlaylistUrl] = useState('');
-  const [importTitle, setImportTitle] = useState('');
-
   const apiUrl = import.meta.env['VITE_API_URL'] || '/api';
   const token = session?.access_token;
 
   // Query paths
-  const { data: pathsData, isLoading } = useQuery({
+  const {
+    data: pathsData,
+    isLoading,
+    error,
+  } = useQuery({
     queryKey: ['learning-paths', activeTab],
     queryFn: async () => {
-      const isPublic = activeTab === 'explore';
-      const headers: Record<string, string> = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const res = await fetch(`${apiUrl}/learning-paths?public=${isPublic}`, { headers });
-      const json = await res.json() as { success: boolean; data?: { paths: LearningPathSummary[] } };
-      return json.data?.paths || [];
+      const result = await apiRequest<{ paths: LearningPathSummary[] }>(
+        `/learning-paths?public=${activeTab === 'explore'}`,
+      );
+      return result.paths;
     },
   });
 
@@ -86,7 +86,7 @@ export function LearningPathsListPage() {
           visibility: newVisibility,
         }),
       });
-      const json = await res.json() as any;
+      const json = (await res.json()) as any;
       if (!res.ok) throw new Error(json.error?.message || 'Failed to create path');
       return json.data;
     },
@@ -101,59 +101,32 @@ export function LearningPathsListPage() {
     onError: (err: Error) => toast.error(err.message),
   });
 
-  // Import playlist mutation
-  const importPlaylistMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch(`${apiUrl}/learning-paths/import-playlist`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          playlistUrl,
-          pathTitle: importTitle || undefined,
-        }),
-      });
-      const json = await res.json() as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to import playlist');
-      return json.data;
-    },
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
-      setIsImportOpen(false);
-      setPlaylistUrl('');
-      setImportTitle('');
-      toast.success('YouTube playlist imported successfully!');
-      navigate(`/learning/paths/${data.id}`);
-    },
-    onError: (err: Error) => toast.error(err.message),
-  });
-
   const paths = pathsData || [];
-  const filteredPaths = paths.filter((p) =>
-    p.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (p.description && p.description.toLowerCase().includes(searchQuery.toLowerCase())),
+  const filteredPaths = paths.filter(
+    (p) =>
+      p.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (p.description && p.description.toLowerCase().includes(searchQuery.toLowerCase())),
   );
 
   return (
     <div className="space-y-6">
+      {error && (
+        <p role="alert" className="text-danger">
+          {error.message}
+        </p>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-heading font-bold text-text-default">Learning Paths</h1>
+          <h1 className="text-2xl font-heading font-bold text-text-default">My Learning</h1>
           <p className="text-xs sm:text-sm text-text-secondary mt-1">
             Curate, organize into nested folders, and master video courses with zero distractions.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setIsImportOpen(true)}
-          >
-            Import Playlist
+          <Button variant="outline" size="sm" onClick={() => setIsImportOpen(true)}>
+            Import YouTube
           </Button>
           <Button
             variant="default"
@@ -242,7 +215,11 @@ export function LearningPathsListPage() {
                 {/* Cover / Placeholder */}
                 <div className="h-32 bg-surface-subtle overflow-hidden relative">
                   {path.cover_url && !path.cover_url.includes('unsplash.com') ? (
-                    <img src={path.cover_url} alt={path.title} className="w-full h-full object-cover" />
+                    <img
+                      src={path.cover_url}
+                      alt={path.title}
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-text-muted bg-primary/5">
                       <BookOpen size={28} className="text-primary/40" />
@@ -252,11 +229,17 @@ export function LearningPathsListPage() {
                   <div className="absolute top-2 right-2">
                     <Badge variant="secondary" className="text-2xs bg-surface/90 backdrop-blur-sm">
                       {path.visibility === 'public' ? (
-                        <span className="flex items-center gap-1"><Globe size={10} /> Public</span>
+                        <span className="flex items-center gap-1">
+                          <Globe size={10} /> Public
+                        </span>
                       ) : path.visibility === 'friends' ? (
-                        <span className="flex items-center gap-1"><Users size={10} /> Friends</span>
+                        <span className="flex items-center gap-1">
+                          <Users size={10} /> Friends
+                        </span>
                       ) : (
-                        <span className="flex items-center gap-1"><Lock size={10} /> Private</span>
+                        <span className="flex items-center gap-1">
+                          <Lock size={10} /> Private
+                        </span>
                       )}
                     </Badge>
                   </div>
@@ -286,7 +269,9 @@ export function LearningPathsListPage() {
       {/* Create Path Modal */}
       <Modal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)}>
         <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
-          <h2 className="text-lg font-heading font-bold text-text-default mb-4">Create Learning Path</h2>
+          <h2 className="text-lg font-heading font-bold text-text-default mb-4">
+            Create Learning Path
+          </h2>
           <div className="space-y-4 text-xs">
             <div>
               <label className="block font-medium text-text-secondary mb-1">Path Title *</label>
@@ -359,58 +344,25 @@ export function LearningPathsListPage() {
         </Card>
       </Modal>
 
-      {/* Import YouTube Playlist Modal */}
-      <Modal isOpen={isImportOpen} onClose={() => setIsImportOpen(false)}>
-        <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
-          <h2 className="text-lg font-heading font-bold text-text-default mb-1">
-            Import YouTube Playlist
-          </h2>
-          <p className="text-xs text-text-secondary mb-4">
-            Paste any public YouTube playlist URL. Gyanix automatically extracts all lectures into your course.
-          </p>
-
-          <div className="space-y-4 text-xs">
-            <div>
-              <label className="block font-medium text-text-secondary mb-1">Playlist URL *</label>
-              <input
-                type="url"
-                placeholder="https://www.youtube.com/playlist?list=PL..."
-                value={playlistUrl}
-                onChange={(e) => setPlaylistUrl(e.target.value)}
-                className="w-full h-9 px-3 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none"
-                autoFocus
-              />
-            </div>
-
-            <div>
-              <label className="block font-medium text-text-secondary mb-1">Custom Title (Optional)</label>
-              <input
-                type="text"
-                placeholder="Defaults to original YouTube playlist title"
-                value={importTitle}
-                onChange={(e) => setImportTitle(e.target.value)}
-                className="w-full h-9 px-3 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2 mt-6">
-            <Button variant="ghost" size="sm" onClick={() => setIsImportOpen(false)}>
-              Cancel
+      <Modal isOpen={isImportOpen} onClose={() => setIsImportOpen(false)} maxWidth="max-w-xl">
+        <div className="max-h-[85dvh] w-full space-y-4 overflow-y-auto rounded-card border border-border bg-surface p-4 sm:p-6">
+          <header className="flex items-center justify-between">
+            <h2 className="font-bold">Import YouTube videos</h2>
+            <Button size="sm" variant="ghost" onClick={() => setIsImportOpen(false)}>
+              Close
             </Button>
-            <Button
-              variant="default"
-              size="sm"
-              disabled={!playlistUrl.trim()}
-              isLoading={importPlaylistMutation.isPending}
-              onClick={() => importPlaylistMutation.mutate()}
-            >
-              Import Course
-            </Button>
-          </div>
-        </Card>
+          </header>
+          <CollectionImporter
+            onImported={(result) => {
+              toast.success(
+                `${result.added} imported, ${result.duplicates} duplicates and ${result.skipped} unavailable skipped.`,
+              );
+              void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+              navigate(`/learning/paths/${result.id}`);
+            }}
+          />
+        </div>
       </Modal>
     </div>
   );
 }
-

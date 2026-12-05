@@ -23,7 +23,17 @@ export const ProfessionSchema = z.enum([
 ]);
 
 export const UpdateProfileSchema = z.object({
-  displayName: z.string().min(1).max(60).optional(),
+  displayName: z.string().trim().min(1).max(60).optional(),
+  username: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{3,30}$/)
+    .optional(),
+  interests: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  careerGoals: z.string().max(500).optional(),
+  technologiesToLearn: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  skillLevel: SkillLevelSchema.optional(),
+  dailyGoalMinutes: z.number().int().min(5).max(480).optional(),
+  learningStyle: z.enum(['visual', 'reading', 'hands_on', 'mixed']).optional(),
   bio: z.string().max(500).optional(),
   profession: ProfessionSchema.optional(),
   avatarUrl: z.string().url().optional().nullable(),
@@ -44,11 +54,13 @@ export const OnboardingSchema = z.object({
   careerGoals: z.string().max(500).optional(),
   skillLevel: SkillLevelSchema,
   technologiesToLearn: z.array(z.string()).max(20),
-  learningPreferences: z.object({
-    dailyGoalMinutes: z.number().int().min(5).max(480).default(30),
-    preferredSessionLength: z.enum(['short', 'medium', 'long']).default('medium'),
-    learningStyle: z.enum(['visual', 'reading', 'hands_on', 'mixed']).default('mixed'),
-  }).optional(),
+  learningPreferences: z
+    .object({
+      dailyGoalMinutes: z.number().int().min(5).max(480).default(30),
+      preferredSessionLength: z.enum(['short', 'medium', 'long']).default('medium'),
+      learningStyle: z.enum(['visual', 'reading', 'hands_on', 'mixed']).default('mixed'),
+    })
+    .optional(),
 });
 
 export type SkillLevel = z.infer<typeof SkillLevelSchema>;

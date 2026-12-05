@@ -1,557 +1,519 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import {
-  Sparkles,
-  Compass,
-  ArrowRight,
-  CheckCircle2,
-  ListOrdered,
-  Layers,
-  FolderGit2,
-  Calendar,
-  Loader2,
-  ExternalLink,
-} from 'lucide-react';
-import { Youtube } from '@/components/icons/BrandIcons.tsx';
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Check, Plus, Video } from 'lucide-react';
+import type { GenerateRoadmapInput } from '@gyanix/shared';
+import { apiRequest } from '@/lib/api.ts';
 import { Button } from '@/components/ui/Button.tsx';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card.tsx';
+import { Card } from '@/components/ui/Card.tsx';
 import { Input } from '@/components/ui/Input.tsx';
-import { Badge } from '@/components/ui/Badge.tsx';
-import { useAuthStore } from '@/stores/authStore.ts';
-import { toast } from 'sonner';
+import { formatDuration } from '@/lib/utils.ts';
 
-export interface YouTubeRecommendation {
-  title: string;
-  url: string;
-  type: 'video' | 'playlist';
-  channel?: string;
-}
-
-interface RoadmapStage {
+type Stage = {
   stageNumber: number;
   title: string;
   topics: string[];
-  searchTerms: string[];
-  recommendations?: YouTubeRecommendation[];
-}
-
-interface SuggestedProject {
-  title: string;
-  description: string;
-}
-
-interface AIRoadmap {
+  hours?: number;
+  milestone?: string;
+  exercise?: string;
+  assessment?: string;
+};
+type Roadmap = {
   id: string;
   topic: string;
-  target_role?: string | null;
+  target_role: string | null;
   prerequisites: string[];
-  stages: RoadmapStage[];
-  suggested_projects: SuggestedProject[];
-  is_approved: boolean;
-  created_at: string;
-}
-
-const SKILL_LEVELS = [
-  { level: 1, label: '●○○○○ Beginner' },
-  { level: 2, label: '●●○○○ Elementary' },
-  { level: 3, label: '●●●○○ Intermediate' },
-  { level: 4, label: '●●●●○ Advanced' },
-  { level: 5, label: '●●●●● Expert' },
-];
+  stages: Stage[];
+  suggested_projects: { title: string; description: string }[];
+  completed_stages: number[];
+  preferences?: GenerateRoadmapInput;
+  learning_path_id?: string | null;
+};
+type VideoResult = {
+  youtubeVideoId: string;
+  title: string;
+  channelTitle: string;
+  thumbnailUrl: string;
+  durationSeconds: number;
+};
 
 export function RoadmapGeneratorView() {
-  const navigate = useNavigate();
-  const { session } = useAuthStore();
-  const [topic, setTopic] = useState('');
-  const [targetRole, setTargetRole] = useState('');
-  const [skillLevel, setSkillLevel] = useState(3);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [activeRoadmap, setActiveRoadmap] = useState<AIRoadmap | null>(null);
-  const [previousRoadmaps, setPreviousRoadmaps] = useState<AIRoadmap[]>([]);
-  const [isApproving, setIsApproving] = useState(false);
+  const cache = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const [defaults, setDefaults] = useState<GenerateRoadmapInput | null>(null);
+  const [formVersion, setFormVersion] = useState(0);
+  const all = useQuery({
+    queryKey: ['roadmaps'],
+    queryFn: ({ signal }) => apiRequest<Roadmap[]>('/ai/roadmaps', { signal }),
+  });
+  const activeId = params.get('id');
+  const roadmap = all.data?.find((entry) => entry.id === activeId) ?? all.data?.[0];
+  const create = useMutation({
+    mutationFn: (input: GenerateRoadmapInput) =>
+      apiRequest<Roadmap>('/ai/roadmap', { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: (data) => {
+      cache.setQueryData<Roadmap[]>(['roadmaps'], (known = []) => [data, ...known]);
+      setParams({ id: data.id });
+    },
+  });
 
-  useEffect(() => {
-    // 1. Immediately hydrate from localStorage so saved curriculums never disappear on page change
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('gyanix_saved_roadmaps');
-        if (cached) {
-          const list = JSON.parse(cached);
-          if (Array.isArray(list) && list.length > 0) {
-            setPreviousRoadmaps(list);
-            setActiveRoadmap(list[0]);
-          }
-        }
-      } catch {}
-    }
-    fetchUserRoadmaps();
-  }, []);
-
-  const fetchUserRoadmaps = async () => {
-    try {
-      const res = await fetch('/api/ai/roadmaps', {
-        headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {},
-      });
-      const data = await res.json();
-      if (data.success && data.data) {
-        let localList: any[] = [];
-        try {
-          localList = JSON.parse(localStorage.getItem('gyanix_saved_roadmaps') || '[]');
-        } catch {}
-
-        const map = new Map<string, any>();
-        for (const item of localList) map.set(item.id || item.topic, item);
-        for (const item of data.data) map.set(item.id || item.topic, item);
-        const merged = Array.from(map.values());
-
-        if (merged.length > 0) {
-          setPreviousRoadmaps(merged);
-          localStorage.setItem('gyanix_saved_roadmaps', JSON.stringify(merged));
-          if (!activeRoadmap) {
-            setActiveRoadmap(merged[0]);
-          }
-        }
-      }
-    } catch {
-      // Non-blocking fetch
-    }
-  };
-
-  const handleGenerate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!topic.trim()) {
-      toast.error('Please enter a learning topic or technology.');
-      return;
-    }
-
-    setIsGenerating(true);
-    try {
-      const res = await fetch('/api/ai/roadmap', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token}`,
-        },
-        body: JSON.stringify({
-          topic: topic.trim(),
-          targetRole: targetRole.trim() || undefined,
-          currentSkillLevel: (
-            { 1: 'beginner', 2: 'beginner', 3: 'intermediate', 4: 'advanced', 5: 'expert' }[skillLevel] || 'intermediate'
-          ),
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to generate roadmap');
-      }
-
-      setActiveRoadmap(data.data);
-      setPreviousRoadmaps((prev) => {
-        const next = [data.data, ...prev.filter((p) => p.id !== data.data.id && p.topic !== data.data.topic)];
-        try {
-          localStorage.setItem('gyanix_saved_roadmaps', JSON.stringify(next));
-        } catch {}
-        return next;
-      });
-      toast.success('Curriculum generated successfully!');
-    } catch (err: any) {
-      toast.error(err.message || 'Error communicating with AI service');
-    } finally {
-      setIsGenerating(false);
-    }
-  };
-
-  const handleApprove = async () => {
-    if (!activeRoadmap) return;
-    setIsApproving(true);
-    try {
-      const res = await fetch(`/api/ai/roadmaps/${activeRoadmap.id}/approve`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${session?.access_token}`,
-        },
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to approve roadmap');
-      }
-
-      toast.success('Converted into an active Learning Path!');
-      navigate(`/learning/paths/${data.data.id}`);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to create learning path');
-    } finally {
-      setIsApproving(false);
-    }
-  };
-
+  function generate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (create.isPending) return;
+    const input = new FormData(event.currentTarget);
+    const language = String(input.get('language') || '')
+      .trim()
+      .toLowerCase();
+    create.mutate({
+      topic: String(input.get('subject')).trim(),
+      targetRole: String(input.get('goal')).trim(),
+      currentSkillLevel: String(input.get('level')) as GenerateRoadmapInput['currentSkillLevel'],
+      weeklyHours: Number(input.get('hours')),
+      targetWeeks: Number(input.get('weeks')),
+      ...(language && { language }),
+    });
+  }
   return (
-    <div className="max-w-[1280px] mx-auto px-4 py-8 space-y-8">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-border">
+    <div className="workspace-page">
+      <header className="workspace-page-header">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-ai/10 text-ai border border-ai/20">
-              <Sparkles className="w-3.5 h-3.5 text-ai" />
-              AI Architect
-            </span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-text">AI Curriculum & Roadmap Architect</h1>
-          <p className="text-sm text-text-secondary">
-            Generate stage-by-stage learning pathways, verified lectures, and capstone projects tailored to your target role.
-          </p>
+          <h1>AI Roadmaps</h1>
+          <p>Plan what to study next, find lectures, and track milestones.</p>
         </div>
-      </div>
-
-      {/* Main Grid: Form + Generated Content */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {/* Left Column: Form & History */}
-        <div className="lg:col-span-4 space-y-6">
-          <Card className="border border-border bg-surface">
-            <CardHeader className="pb-4">
-              <CardTitle className="text-base font-semibold">Generate New Curriculum</CardTitle>
-              <CardDescription>Specify what you want to master</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleGenerate} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-text-secondary">Topic or Technology *</label>
+      </header>
+      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(270px,.68fr)_minmax(0,1.32fr)]">
+        <div className="min-w-0 space-y-4">
+          <Card className="p-4 sm:p-5">
+            <form key={formVersion} className="space-y-3" onSubmit={generate}>
+              <h2 className="text-lg font-bold">Generate a roadmap</h2>
+              <label className="grid gap-1">
+                Subject
+                <Input
+                  name="subject"
+                  defaultValue={defaults?.topic ?? params.get('topic')?.slice(0, 120) ?? ''}
+                  minLength={2}
+                  maxLength={120}
+                  required
+                  placeholder="e.g. Linear algebra"
+                />
+              </label>
+              <label className="grid gap-1">
+                Goal
+                <Input
+                  name="goal"
+                  maxLength={100}
+                  defaultValue={defaults?.targetRole}
+                  placeholder="Optional"
+                />
+              </label>
+              <label className="grid gap-1">
+                Experience
+                <select
+                  className="workspace-select"
+                  name="level"
+                  defaultValue={defaults?.currentSkillLevel ?? 'beginner'}
+                >
+                  <option value="absolute_beginner">New to the subject</option>
+                  <option value="beginner">Beginner</option>
+                  <option value="intermediate">Intermediate</option>
+                  <option value="advanced">Advanced</option>
+                  <option value="expert">Expert</option>
+                </select>
+              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-1">
+                  Hours per week
                   <Input
-                    placeholder="e.g. Distributed Systems in Go, React 19"
-                    value={topic}
-                    onChange={(e) => setTopic(e.target.value)}
+                    type="number"
+                    name="hours"
+                    min={1}
+                    max={80}
+                    defaultValue={defaults?.weeklyHours ?? 5}
                     required
                   />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-text-secondary">Target Role (Optional)</label>
+                </label>
+                <label className="grid gap-1">
+                  Target weeks
                   <Input
-                    placeholder="e.g. Senior Backend Engineer"
-                    value={targetRole}
-                    onChange={(e) => setTargetRole(e.target.value)}
+                    type="number"
+                    name="weeks"
+                    min={1}
+                    max={104}
+                    defaultValue={defaults?.targetWeeks ?? 8}
+                    required
                   />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-text-secondary">Current Skill Level</label>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {SKILL_LEVELS.map((s) => (
-                      <button
-                        type="button"
-                        key={s.level}
-                        onClick={() => setSkillLevel(s.level)}
-                        className={`w-full text-left px-3 py-1.5 rounded-md text-xs font-mono transition-colors border ${
-                          skillLevel === s.level
-                            ? 'bg-primary/10 border-primary text-primary font-medium'
-                            : 'border-border/60 hover:bg-surface-subtle text-text-secondary'
-                        }`}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <Button
-                  type="submit"
-                  disabled={isGenerating || !topic.trim()}
-                  className="w-full mt-2 bg-primary text-white"
+                </label>
+              </div>
+              <label className="grid gap-1">
+                Video language
+                <select
+                  className="workspace-select"
+                  name="language"
+                  defaultValue={defaults?.language ?? ''}
                 >
-                  {isGenerating ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Designing Syllabus...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4 mr-2 text-ai" />
-                      Generate Roadmap
-                    </>
-                  )}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          {/* Previous Roadmaps Rail */}
-          {previousRoadmaps.length > 0 && (
-            <div className="space-y-3">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-text-muted px-1">
-                Your Saved Curriculums
-              </h2>
-              <div className="space-y-2">
-                {previousRoadmaps.map((r) => (
-                  <button
-                    key={r.id}
-                    onClick={() => setActiveRoadmap(r)}
-                    className={`w-full text-left p-3 rounded-lg border text-sm transition-all ${
-                      activeRoadmap?.id === r.id
-                        ? 'border-ai bg-ai/5 shadow-xs'
-                        : 'border-border bg-surface hover:bg-surface-subtle'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-text truncate max-w-[180px]">{r.topic}</span>
-                      {r.is_approved ? (
-                        <Badge variant="outline" className="text-[10px] text-success border-success/30 bg-success/5">
-                          Enrolled
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-[10px] text-text-muted">
-                          Draft
-                        </Badge>
-                      )}
-                    </div>
-                    {r.target_role && (
-                      <p className="text-xs text-text-secondary mt-0.5 truncate">{r.target_role}</p>
-                    )}
-                    <span className="text-[10px] text-text-muted block mt-1">
-                      {new Date(r.created_at).toLocaleDateString()}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Right Column: Roadmap Visualizer */}
-        <div className="lg:col-span-8">
-          <AnimatePresence mode="wait">
-            {activeRoadmap ? (
-              <motion.div
-                key={activeRoadmap.id}
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -12 }}
-                className="space-y-6"
-              >
-                {/* Roadmap Header Card */}
-                <div className="p-6 rounded-xl border border-ai/20 bg-ai/[0.03] space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <div className="flex items-center gap-2 mb-1.5">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-ai/10 text-ai">
-                          <Sparkles className="w-3 h-3 text-ai" />
-                          AI Structured Curriculum
-                        </span>
-                        {activeRoadmap.is_approved && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-success/10 text-success">
-                            <CheckCircle2 className="w-3 h-3" />
-                            Approved Path
-                          </span>
-                        )}
-                      </div>
-                      <h2 className="text-xl font-bold text-text">{activeRoadmap.topic}</h2>
-                      {activeRoadmap.target_role && (
-                        <p className="text-sm text-text-secondary">Target Role: {activeRoadmap.target_role}</p>
-                      )}
-                    </div>
-
-                    {!activeRoadmap.is_approved ? (
-                      <Button
-                        onClick={handleApprove}
-                        disabled={isApproving}
-                        className="bg-primary text-white shrink-0 shadow-xs"
-                      >
-                        {isApproving ? (
-                          <>
-                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                            Creating Path...
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 className="w-4 h-4 mr-2" />
-                            Approve & Enroll in Path
-                          </>
-                        )}
-                      </Button>
-                    ) : (
-                      <Button
-                        onClick={() => navigate('/learning')}
-                        variant="outline"
-                        className="shrink-0"
-                      >
-                        Go to My Learning
-                        <ArrowRight className="w-4 h-4 ml-1.5" />
-                      </Button>
-                    )}
-                  </div>
-
-                  {/* Prerequisites */}
-                  {activeRoadmap.prerequisites && activeRoadmap.prerequisites.length > 0 && (
-                    <div className="pt-3 border-t border-border/50">
-                      <span className="text-xs font-semibold text-text-secondary block mb-2">Prerequisites:</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {activeRoadmap.prerequisites.map((p, i) => (
-                          <span
-                            key={i}
-                            className="px-2 py-0.5 rounded-full text-xs bg-surface border border-border text-text-secondary"
-                          >
-                            {p}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Stages Section */}
-                <div className="space-y-4">
-                  <h3 className="text-sm font-bold uppercase tracking-wider text-text-muted flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-primary" />
-                    Structured Learning Stages ({activeRoadmap.stages?.length || 0})
-                  </h3>
-
-                  <div className="space-y-4">
-                    {activeRoadmap.stages?.map((stage, idx) => (
-                      <div
-                        key={idx}
-                        className="p-5 rounded-xl border border-border bg-surface space-y-3 transition-colors hover:border-primary/40"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-center gap-3">
-                            <span className="flex items-center justify-center w-7 h-7 rounded-full bg-primary/10 text-primary text-xs font-bold">
-                              {stage.stageNumber || idx + 1}
-                            </span>
-                            <h4 className="text-base font-semibold text-text">{stage.title}</h4>
-                          </div>
-                        </div>
-
-                        {/* Topics */}
-                        <div className="pl-10 space-y-2">
-                          <span className="text-xs font-medium text-text-muted">Key Competencies:</span>
-                          <ul className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-text-secondary">
-                            {stage.topics?.map((topicItem, tIdx) => (
-                              <li key={tIdx} className="flex items-start gap-1.5">
-                                <span className="text-primary font-bold">•</span>
-                                <span>{topicItem}</span>
-                              </li>
-                            ))}
-                          </ul>
-
-                          {/* Recommended YouTube Courses & Playlists */}
-                          {((stage.recommendations && stage.recommendations.length > 0) || (stage.searchTerms && stage.searchTerms.length > 0)) && (
-                            <div className="mt-4 pt-3 border-t border-border/50 space-y-2">
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-semibold text-text flex items-center gap-1.5">
-                                  <Youtube className="w-4 h-4 text-red-500 fill-current" />
-                                  Recommended YouTube Playlists & Lectures:
-                                </span>
-                                <span className="text-[10px] text-text-muted">Direct YouTube Links</span>
-                              </div>
-
-                              <div className="space-y-2 pt-1">
-                                {(stage.recommendations && stage.recommendations.length > 0
-                                  ? stage.recommendations
-                                  : (stage.searchTerms || [`${activeRoadmap.topic} course`]).map((term) => ({
-                                      title: `${activeRoadmap.topic}: ${term}`,
-                                      channel: 'Curated YouTube Educators',
-                                      url: `https://www.youtube.com/results?search_query=${encodeURIComponent(term)}`,
-                                      type: 'playlist' as const,
-                                    }))
-                                ).map((rec, rIdx) => (
-                                  <div
-                                    key={rIdx}
-                                    className="p-3 rounded-lg bg-surface-subtle border border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-primary/50 transition-colors"
-                                  >
-                                    <div className="flex items-start gap-2.5">
-                                      <div className="w-8 h-8 rounded-lg bg-red-600/10 text-red-500 flex items-center justify-center shrink-0 mt-0.5">
-                                        <Youtube className="w-4 h-4" />
-                                      </div>
-                                      <div>
-                                        <a
-                                          href={rec.url}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="text-xs font-semibold text-text hover:text-primary hover:underline flex items-center gap-1"
-                                        >
-                                          {rec.title}
-                                          <ExternalLink className="w-3 h-3 text-text-muted inline shrink-0" />
-                                        </a>
-                                        <div className="flex items-center gap-2 mt-0.5 text-[11px] text-text-muted">
-                                          <span>{rec.channel || 'Verified Educator'}</span>
-                                          <span>•</span>
-                                          <span className="capitalize px-1.5 py-0.2 rounded bg-surface border border-border text-[10px] font-mono">
-                                            {rec.type || 'playlist'}
-                                          </span>
-                                        </div>
-                                      </div>
-                                    </div>
-
-                                    <div className="flex items-center gap-2 shrink-0 pt-1 sm:pt-0">
-                                      <a
-                                        href={rec.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-md bg-surface border border-border hover:bg-surface-raised text-text font-medium transition-colors"
-                                      >
-                                        Watch Video <ExternalLink className="w-3 h-3" />
-                                      </a>
-                                      <Button
-                                        variant="default"
-                                        size="sm"
-                                        onClick={() => {
-                                          navigate(`/learning?import=true&url=${encodeURIComponent(rec.url)}`);
-                                        }}
-                                        className="text-xs h-7 px-2.5"
-                                      >
-                                        + Import Course
-                                      </Button>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Suggested Capstone Projects */}
-                {activeRoadmap.suggested_projects && activeRoadmap.suggested_projects.length > 0 && (
-                  <div className="space-y-4 pt-2">
-                    <h3 className="text-sm font-bold uppercase tracking-wider text-text-muted flex items-center gap-2">
-                      <FolderGit2 className="w-4 h-4 text-accent-orange" />
-                      Practical Capstone Projects ({activeRoadmap.suggested_projects.length})
-                    </h3>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {activeRoadmap.suggested_projects.map((proj, pIdx) => (
-                        <div
-                          key={pIdx}
-                          className="p-4 rounded-xl border border-border bg-surface space-y-2 hover:border-border/80 transition-colors"
-                        >
-                          <div className="flex items-center gap-2 text-text font-semibold text-sm">
-                            <span className="w-2 h-2 rounded-full bg-accent-orange" />
-                            {proj.title}
-                          </div>
-                          <p className="text-xs text-text-secondary leading-relaxed">{proj.description}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </motion.div>
-            ) : (
-              <div className="h-96 flex flex-col items-center justify-center text-center p-8 border border-dashed border-border rounded-xl bg-surface/50">
-                <Compass className="w-12 h-12 text-text-muted/60 mb-3" />
-                <h3 className="text-base font-semibold text-text mb-1">No Active Roadmap Selected</h3>
-                <p className="text-xs text-text-secondary max-w-sm">
-                  Enter a topic on the left to synthesize an AI-designed technical syllabus, or select one of your saved curricula.
+                  <option value="">Any language</option>
+                  <option value="en">English</option>
+                  <option value="hi">Hindi</option>
+                  <option value="es">Spanish</option>
+                  <option value="fr">French</option>
+                  <option value="de">German</option>
+                  <option value="ja">Japanese</option>
+                </select>
+              </label>
+              {create.error && (
+                <p className="text-danger" role="alert">
+                  {create.error.message}
                 </p>
-              </div>
+              )}
+              <Button type="submit" isLoading={create.isPending}>
+                Generate roadmap
+              </Button>
+            </form>
+          </Card>
+          <Card className="space-y-2 p-4">
+            <h2 className="font-bold">Saved roadmaps</h2>
+            {all.isPending && <p role="status">Loading roadmaps…</p>}
+            {all.error && (
+              <p className="text-danger" role="alert">
+                {all.error.message}
+              </p>
             )}
-          </AnimatePresence>
+            {all.isSuccess && !all.data.length && (
+              <p className="text-text-muted">Your saved roadmaps appear here.</p>
+            )}
+            {all.data?.map((row) => (
+              <button
+                type="button"
+                key={row.id}
+                aria-pressed={roadmap?.id === row.id}
+                className="workspace-list-row"
+                onClick={() => setParams({ id: row.id })}
+              >
+                {row.topic}
+              </button>
+            ))}
+          </Card>
         </div>
+        {roadmap ? (
+          <RoadmapDetail
+            key={roadmap.id}
+            roadmap={roadmap}
+            onRegenerate={() => {
+              setDefaults(
+                roadmap.preferences ?? {
+                  topic: roadmap.topic,
+                  targetRole: roadmap.target_role || '',
+                  currentSkillLevel: 'beginner',
+                  weeklyHours: 5,
+                  targetWeeks: 8,
+                },
+              );
+              setFormVersion((version) => version + 1);
+              window.requestAnimationFrame(() =>
+                document.querySelector<HTMLInputElement>('input[name="subject"]')?.focus(),
+              );
+            }}
+          />
+        ) : (
+          <Card className="min-w-0 p-6 text-text-secondary">
+            Generate or select a roadmap to see your plan.
+          </Card>
+        )}
       </div>
     </div>
   );
 }
 
+function RoadmapDetail({ roadmap, onRegenerate }: { roadmap: Roadmap; onRegenerate: () => void }) {
+  const cache = useQueryClient();
+  const navigate = useNavigate();
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(roadmap.topic);
+  const endpoint = `/ai/roadmaps/${roadmap.id}`;
+  const done = roadmap.completed_stages ?? [];
+  const update = useMutation({
+    mutationFn: (input: { topic?: string; completed?: number[] }) =>
+      apiRequest<Roadmap>(endpoint, { method: 'PATCH', body: JSON.stringify(input) }),
+    onSuccess: (data) => {
+      cache.setQueryData<Roadmap[]>(['roadmaps'], (list = []) =>
+        list.map((entry) => (entry.id === data.id ? data : entry)),
+      );
+      setEditing(false);
+    },
+  });
+  const createCollection = useMutation({
+    mutationFn: () => apiRequest<{ id: string }>(`${endpoint}/approve`, { method: 'POST' }),
+    onSuccess: ({ id }) => {
+      void cache.invalidateQueries({ queryKey: ['roadmaps'] });
+      navigate(`/learning/paths/${id}`);
+    },
+  });
+
+  return (
+    <section className="min-w-0 space-y-4" aria-label="Roadmap plan">
+      <Card className="space-y-3 p-4 sm:p-6">
+        {editing ? (
+          <form
+            className="flex flex-wrap gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              update.mutate({ topic: name.trim() });
+            }}
+          >
+            <Input
+              aria-label="Roadmap title"
+              value={name}
+              minLength={2}
+              maxLength={120}
+              required
+              onChange={(event) => setName(event.target.value)}
+            />
+            <Button type="submit" isLoading={update.isPending}>
+              Save title
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+          </form>
+        ) : (
+          <h2 className="break-words text-2xl font-bold">{roadmap.topic}</h2>
+        )}
+        {roadmap.target_role && <p>{roadmap.target_role}</p>}
+        <p className="text-sm text-text-muted">
+          {done.length} of {roadmap.stages.length} milestones complete
+        </p>
+        <progress
+          className="h-2 w-full accent-primary"
+          value={done.length}
+          max={roadmap.stages.length || 1}
+          aria-label="Roadmap progress"
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setName(roadmap.topic);
+              setEditing(true);
+            }}
+          >
+            Rename
+          </Button>
+          <Button size="sm" variant="secondary" onClick={onRegenerate}>
+            Regenerate from these settings
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            isLoading={createCollection.isPending}
+            onClick={() => createCollection.mutate()}
+          >
+            {roadmap.learning_path_id ? 'Open collection' : 'Create learning collection'}
+          </Button>
+        </div>
+        {(update.error || createCollection.error) && (
+          <p className="text-danger" role="alert">
+            {update.error?.message || createCollection.error?.message}
+          </p>
+        )}
+        {roadmap.prerequisites.length > 0 && (
+          <div>
+            <h3 className="font-semibold">Prerequisites</h3>
+            <ul className="list-disc pl-5 text-text-secondary">
+              {roadmap.prerequisites.map((topic, index) => (
+                <li key={index}>{topic}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Card>
+      {roadmap.stages.map((phase) => (
+        <Card key={phase.stageNumber} className="min-w-0 space-y-3 p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="font-mono text-xs text-text-muted">
+                Phase {phase.stageNumber}
+                {phase.hours ? ` · ${phase.hours} hours` : ''}
+              </p>
+              <h3 className="text-lg font-bold">{phase.title}</h3>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={update.isPending}
+              aria-pressed={done.includes(phase.stageNumber)}
+              onClick={() =>
+                update.mutate({
+                  completed: done.includes(phase.stageNumber)
+                    ? done.filter((num) => num !== phase.stageNumber)
+                    : [...done, phase.stageNumber],
+                })
+              }
+            >
+              <Check size={16} />
+              {done.includes(phase.stageNumber) ? 'Completed' : 'Mark complete'}
+            </Button>
+          </div>
+          <ul className="list-disc space-y-1 pl-5 text-text-secondary">
+            {phase.topics.map((topic, index) => (
+              <li key={index}>{topic}</li>
+            ))}
+          </ul>
+          <dl className="grid gap-2 text-sm">
+            {(
+              [
+                ['Milestone', phase.milestone],
+                ['Exercise', phase.exercise],
+                ['Assessment idea', phase.assessment],
+              ] as const
+            ).map(
+              ([label, value]) =>
+                value && (
+                  <div key={label}>
+                    <dt className="font-semibold">{label}</dt>
+                    <dd className="text-text-secondary">{value}</dd>
+                  </div>
+                ),
+            )}
+          </dl>
+          <Recommendations
+            roadmapId={roadmap.id}
+            defaultPath={roadmap.learning_path_id}
+            phase={phase.stageNumber}
+          />
+        </Card>
+      ))}
+      {roadmap.suggested_projects.length > 0 && (
+        <Card className="space-y-3 p-5">
+          <h3 className="font-bold">Suggested projects</h3>
+          <ul className="space-y-2">
+            {roadmap.suggested_projects.map((project, index) => (
+              <li key={index}>
+                <strong>{project.title}</strong>
+                <p className="text-text-secondary">{project.description}</p>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </section>
+  );
+}
+
+function Recommendations({
+  roadmapId,
+  phase,
+  defaultPath,
+}: {
+  roadmapId: string;
+  phase: number;
+  defaultPath?: string | null | undefined;
+}) {
+  const [show, setShow] = useState(false);
+  const [target, setTarget] = useState(defaultPath ?? '');
+  const videos = useQuery({
+    queryKey: ['roadmap-videos', roadmapId, phase],
+    enabled: show,
+    retry: false,
+    staleTime: 900_000,
+    queryFn: ({ signal }) =>
+      apiRequest<VideoResult[]>(`/ai/roadmaps/${roadmapId}/stages/${phase}/videos`, { signal }),
+  });
+  const paths = useQuery({
+    queryKey: ['own-collections'],
+    enabled: show,
+    queryFn: ({ signal }) =>
+      apiRequest<{ paths: { id: string; title: string }[] }>('/learning-paths?public=false', {
+        signal,
+      }),
+  });
+  const add = useMutation({
+    mutationFn: (id: string) =>
+      apiRequest<{ id: string }>(`/learning-paths/${target}/lectures`, {
+        method: 'POST',
+        body: JSON.stringify({ youtubeUrl: `https://youtu.be/${id}` }),
+      }),
+  });
+  return (
+    <div className="space-y-3 border-t border-border pt-3">
+      <Button size="sm" variant="secondary" aria-expanded={show} onClick={() => setShow(!show)}>
+        <Video size={16} />
+        {show ? 'Hide lectures' : 'Find recommended lectures'}
+      </Button>
+      {show && (
+        <>
+          {videos.isPending && <p role="status">Searching YouTube…</p>}
+          {(videos.error || add.error || paths.error) && (
+            <p role="alert" className="text-danger">
+              {videos.error?.message || add.error?.message || paths.error?.message}
+            </p>
+          )}
+          {videos.isSuccess && !videos.data.length && (
+            <p className="text-text-muted">No suitable embeddable lectures were found.</p>
+          )}
+          {!!paths.data?.paths.length && (
+            <label className="grid max-w-sm gap-1">
+              Add to collection
+              <select
+                className="workspace-select"
+                value={target}
+                onChange={(event) => setTarget(event.target.value)}
+              >
+                <option value="">Select a collection</option>
+                {paths.data.paths.map((path) => (
+                  <option value={path.id} key={path.id}>
+                    {path.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {paths.isSuccess && !paths.data.paths.length && (
+            <Link className="text-primary" to="/learning">
+              Create a collection to save lectures
+            </Link>
+          )}
+          {add.isSuccess && (
+            <p role="status" className="text-success">
+              Lecture added to your collection.
+            </p>
+          )}
+          <ul className="divide-y divide-border">
+            {videos.data?.map((video) => (
+              <li key={video.youtubeVideoId} className="flex flex-wrap items-center gap-2 py-2">
+                <a
+                  className="flex min-w-0 flex-1 items-center gap-2 hover:text-primary"
+                  href={`https://www.youtube.com/watch?v=${video.youtubeVideoId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <img
+                    className="aspect-video w-20 shrink-0 rounded object-cover"
+                    src={video.thumbnailUrl}
+                    alt=""
+                    loading="lazy"
+                  />
+                  <span className="min-w-0 break-words">
+                    <strong>{video.title}</strong>
+                    <small className="block text-text-muted">
+                      {video.channelTitle} · {formatDuration(video.durationSeconds)}
+                    </small>
+                  </span>
+                </a>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!target || add.isPending}
+                  onClick={() => add.mutate(video.youtubeVideoId)}
+                >
+                  <Plus size={15} />
+                  Add
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}

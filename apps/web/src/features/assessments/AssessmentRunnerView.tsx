@@ -1,620 +1,521 @@
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import {
-  ClipboardCheck,
-  CheckCircle2,
-  XCircle,
-  HelpCircle,
-  Code2,
-  Brain,
-  Lightbulb,
-  ArrowRight,
-  ArrowLeft,
-  Sparkles,
-  RotateCcw,
-  BookOpen,
-  Award,
-  Loader2,
-} from 'lucide-react';
-import { Button } from '@/components/ui/Button.tsx';
-import { Card, CardContent } from '@/components/ui/Card.tsx';
-import { Input } from '@/components/ui/Input.tsx';
-import { Badge } from '@/components/ui/Badge.tsx';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Clock } from 'lucide-react';
+import type {
+  AssessmentAnswers,
+  AssessmentRequest,
+  AssessmentResult,
+  PublicAssessmentQuestion,
+} from '@gyanix/shared';
+import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
-import { cn } from '@/lib/utils.ts';
-import { toast } from 'sonner';
+import { Button } from '@/components/ui/Button.tsx';
+import { Card } from '@/components/ui/Card.tsx';
+import { Input } from '@/components/ui/Input.tsx';
+import { formatTimestamp } from '@/lib/utils.ts';
 
-interface Question {
-  id: string;
-  type: 'mcq' | 'conceptual' | 'code_scenario';
-  prompt: string;
-  options?: string[];
-  correctOptionIndex?: number;
-  explanation: string;
-  difficulty: number;
-  metricTarget: 'learning' | 'knowledge' | 'practical';
-  codeSnippet?: string;
-}
-
-interface Assessment {
+type Summary = {
   id: string;
   title: string;
-  difficulty_level: number;
-  questions: Question[];
-}
-
-interface AttemptResult {
-  score_percent: number;
-  learning_score: number;
-  knowledge_score: number;
-  practical_score: number;
-  answers: Record<string, any>;
-}
+  started_at: string | null;
+  configuration: AssessmentRequest;
+  created_at: string;
+};
+type Detail = Summary & {
+  questions: PublicAssessmentQuestion[];
+  result: AssessmentResult | null;
+  deadline: string | null;
+  draft_answers: AssessmentAnswers;
+};
+type History = {
+  assessments: Summary[];
+  attempts: {
+    assessment_id: string;
+    score_percent: number;
+    completed_at: string;
+    assessments: { title: string } | null;
+  }[];
+};
+const formats = [
+  { id: 'mcq', label: 'Multiple choice' },
+  { id: 'text', label: 'Written' },
+  { id: 'mixed', label: 'Mixed' },
+] as const;
 
 export function AssessmentRunnerView() {
-  const { id } = useParams<{ id: string }>();
+  const { id } = useParams();
+  return id ? <AssessmentPage id={id} key={id} /> : <AssessmentLibrary />;
+}
+
+function AssessmentLibrary() {
   const navigate = useNavigate();
-  const { session } = useAuthStore();
-
-  const [assessment, setAssessment] = useState<Assessment | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [currentIdx, setCurrentIdx] = useState(0);
-  const [userAnswers, setUserAnswers] = useState<Record<string, any>>({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [attemptResult, setAttemptResult] = useState<AttemptResult | null>(null);
-
-  // New assessment generator input
-  const [newTopic, setNewTopic] = useState('');
-  const [newDifficulty, setNewDifficulty] = useState(3);
-  const [questionType, setQuestionType] = useState<'mixed' | 'mcq' | 'text'>('mixed');
-  const [isGenerating, setIsGenerating] = useState(false);
-
-  useEffect(() => {
-    if (id) {
-      loadAssessment(id);
-    } else {
-      // Load recent assessments or prompt creation
-      loadRecentAssessments();
-    }
-  }, [id]);
-
-  const loadRecentAssessments = async () => {
-    try {
-      const res = await fetch('/api/ai/assessments');
-      const data = await res.json();
-      if (data.success && data.data && data.data.length > 0) {
-        setAssessment(data.data[0]);
-      }
-    } catch {
-      // Non-blocking
-    }
-  };
-
-  const loadAssessment = async (assessmentId: string) => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/ai/assessments/${assessmentId}`, {
-        headers: { Authorization: `Bearer ${session?.access_token}` },
-      });
-      const data = await res.json();
-      if (data.success && data.data) {
-        setAssessment(data.data);
-        if (data.data.latestAttempt) {
-          setAttemptResult(data.data.latestAttempt);
-        }
-      } else {
-        toast.error('Assessment not found');
-      }
-    } catch {
-      toast.error('Failed to load assessment');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGenerateAssessment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTopic.trim()) return;
-
-    setIsGenerating(true);
-    try {
-      const res = await fetch('/api/ai/assessments/generate', {
+  const user = useAuthStore((state) => state.session?.user.id);
+  const [format, setFormat] = useState<AssessmentRequest['questionType']>('mixed');
+  const history = useQuery({
+    queryKey: ['assessment-history', user],
+    queryFn: ({ signal }) => apiRequest<History>('/ai/assessments', { signal }),
+  });
+  const generate = useMutation({
+    mutationFn: (input: AssessmentRequest) =>
+      apiRequest<Summary>('/ai/assessments/generate', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token}`,
-        },
-        body: JSON.stringify({
-          topic: newTopic.trim(),
-          difficulty: newDifficulty,
-          questionType,
-        }),
-      });
+        body: JSON.stringify(input),
+      }),
+    onSuccess: ({ id }) => navigate(`/assessments/${id}`),
+  });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to generate assessment');
-      }
-
-      setAssessment(data.data);
-      setCurrentIdx(0);
-      setUserAnswers({});
-      setAttemptResult(null);
-      toast.success('Assessment generated!');
-    } catch (err: any) {
-      toast.error(err.message || 'Generation failed');
-    } finally {
-      setIsGenerating(false);
-    }
-  };
-
-  const handleSelectOption = (questionId: string, optionIndex: number) => {
-    setUserAnswers((prev) => ({ ...prev, [questionId]: optionIndex }));
-  };
-
-  const handleTextAnswer = (questionId: string, text: string) => {
-    setUserAnswers((prev) => ({ ...prev, [questionId]: text }));
-  };
-
-  const handleSubmit = async () => {
-    if (!assessment) return;
-    setIsSubmitting(true);
-    try {
-      const res = await fetch(`/api/ai/assessments/${assessment.id}/submit`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token}`,
-        },
-        body: JSON.stringify({ assessmentId: assessment.id, answers: userAnswers }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        const errorMsg = typeof data.error === 'string' ? data.error : (data.error?.message || 'Submission failed');
-        throw new Error(errorMsg);
-      }
-
-      setAttemptResult(data.data);
-      try {
-        localStorage.setItem('gyanix_latest_assessment', JSON.stringify(data.data));
-        const history = JSON.parse(localStorage.getItem('gyanix_assessments_history') || '[]');
-        history.push({ id: assessment.id, score: data.data.score_percent, timestamp: new Date().toISOString() });
-        localStorage.setItem('gyanix_assessments_history', JSON.stringify(history));
-      } catch {}
-      toast.success('Assessment completed!');
-    } catch (err: any) {
-      const errorMsg = typeof err === 'string' ? err : (err?.message || 'Failed to submit assessment');
-      toast.error(errorMsg);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const questions = assessment?.questions || [];
-  const currentQ = questions[currentIdx];
-
-  const getDifficultyDots = (level: number) => {
-    const full = '●'.repeat(level);
-    const empty = '○'.repeat(Math.max(0, 5 - level));
-    const labels = ['', 'Beginner', 'Elementary', 'Intermediate', 'Advanced', 'Expert'];
-    return `${full}${empty} ${labels[level] || ''}`;
-  };
+  function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    const time = Number(values.get('time'));
+    generate.mutate({
+      topic: String(values.get('subject')).trim(),
+      topics: String(values.get('topics'))
+        .split(',')
+        .map((topic) => topic.trim())
+        .filter(Boolean),
+      difficulty: Number(values.get('difficulty')),
+      questionCount: Number(values.get('count')),
+      questionType: format,
+      timeLimitMinutes: time || null,
+    });
+  }
 
   return (
-    <div className="max-w-[960px] mx-auto px-4 py-8 space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border">
+    <div className="workspace-page">
+      <header className="workspace-page-header">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
-              <ClipboardCheck className="w-3.5 h-3.5" />
-              Skill Assessments
-            </span>
-            {assessment && (
-              <span className="text-xs font-mono text-text-muted">
-                {getDifficultyDots(assessment.difficulty_level)}
-              </span>
-            )}
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-text">
-            {assessment ? assessment.title : 'Technical Competency Assessments'}
-          </h1>
+          <h1>Assessments</h1>
+          <p>Test your understanding of any subject and see what to review next.</p>
         </div>
-
-        {/* Controls */}
-        <div className="flex items-center gap-2">
-          {assessment && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setAssessment(null);
-                setAttemptResult(null);
-                setUserAnswers({});
-                setCurrentIdx(0);
-                setNewTopic('');
-              }}
-            >
-              <Sparkles className="w-3.5 h-3.5 mr-1 text-ai" />
-              New Topic
-            </Button>
-          )}
-
-          {attemptResult && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setAttemptResult(null);
-                setUserAnswers({});
-                setCurrentIdx(0);
-              }}
-            >
-              <RotateCcw className="w-3.5 h-3.5 mr-1" />
-              Retake
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* No assessment loaded fallback */}
-      {!assessment && !loading && (
-        <Card className="border border-dashed border-border p-8 md:p-12 text-center bg-surface">
-          <Brain className="w-12 h-12 mx-auto text-primary/60 mb-3" />
-          <h2 className="text-base font-semibold text-text mb-1">Create an AI-Powered Assessment</h2>
-          <p className="text-xs text-text-secondary max-w-sm mx-auto mb-6">
-            Test and measure your mastery in any language, framework, or architectural discipline.
-          </p>
-
-          <form onSubmit={handleGenerateAssessment} className="max-w-md mx-auto space-y-4">
-            <Input
-              placeholder="e.g. Java, Python DSA, React.js, System Design"
-              value={newTopic}
-              onChange={(e) => setNewTopic(e.target.value)}
-              className="text-sm rounded-xl"
-              required
-            />
-
-            {/* Question Format Selector */}
-            <div className="space-y-1.5 text-left">
-              <label className="text-xs font-semibold text-text-secondary block">
-                Select Question Format
+      </header>
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,.75fr)]">
+        <Card className="p-4 sm:p-6">
+          <form onSubmit={create} className="space-y-4">
+            <h2 className="text-lg font-bold">Create an assessment</h2>
+            <label className="grid gap-1">
+              Subject
+              <Input
+                name="subject"
+                required
+                minLength={2}
+                maxLength={120}
+                placeholder="e.g. Probability"
+              />
+            </label>
+            <label className="grid gap-1">
+              Topics{' '}
+              <Input
+                name="topics"
+                maxLength={350}
+                placeholder="e.g. Random variables, Bayes’ rule"
+              />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1">
+                Difficulty
+                <select className="workspace-select" name="difficulty" defaultValue="3">
+                  {['Foundations', 'Elementary', 'Intermediate', 'Advanced', 'Expert'].map(
+                    (label, index) => (
+                      <option value={index + 1} key={label}>
+                        {label}
+                      </option>
+                    ),
+                  )}
+                </select>
               </label>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setQuestionType('mixed')}
-                  className={cn(
-                    'px-2.5 py-2 rounded-lg text-xs font-medium border text-center transition-all',
-                    questionType === 'mixed'
-                      ? 'border-primary bg-primary/10 text-primary font-semibold'
-                      : 'border-border bg-surface-subtle text-text-secondary hover:text-text'
-                  )}
+              <label className="grid gap-1">
+                Format
+                <select
+                  className="workspace-select"
+                  value={format}
+                  onChange={(e) => setFormat(e.target.value as AssessmentRequest['questionType'])}
                 >
-                  Mixed (All)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQuestionType('mcq')}
-                  className={cn(
-                    'px-2.5 py-2 rounded-lg text-xs font-medium border text-center transition-all',
-                    questionType === 'mcq'
-                      ? 'border-primary bg-primary/10 text-primary font-semibold'
-                      : 'border-border bg-surface-subtle text-text-secondary hover:text-text'
-                  )}
-                >
-                  MCQ Only
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQuestionType('text')}
-                  className={cn(
-                    'px-2.5 py-2 rounded-lg text-xs font-medium border text-center transition-all',
-                    questionType === 'text'
-                      ? 'border-primary bg-primary/10 text-primary font-semibold'
-                      : 'border-border bg-surface-subtle text-text-secondary hover:text-text'
-                  )}
-                >
-                  Paragraph
-                </button>
-              </div>
+                  {formats.map(({ id, label }) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="grid gap-1">
+                Number of questions
+                <Input
+                  type="number"
+                  name="count"
+                  min={format === 'mixed' ? 2 : 1}
+                  max={20}
+                  defaultValue={6}
+                  required
+                />
+              </label>
+              <label className="grid gap-1">
+                Time limit in minutes
+                <Input type="number" name="time" min={1} max={180} placeholder="Optional" />
+              </label>
             </div>
-
-            <Button type="submit" disabled={isGenerating || !newTopic.trim()} className="w-full">
-              {isGenerating ? (
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              ) : (
-                <Sparkles className="w-4 h-4 mr-2 text-ai" />
-              )}
-              {isGenerating ? 'Synthesizing Questions...' : 'Generate 3-Question Assessment'}
+            {generate.error && (
+              <p role="alert" className="text-danger">
+                {generate.error.message}
+              </p>
+            )}
+            <Button type="submit" isLoading={generate.isPending}>
+              Generate assessment
             </Button>
           </form>
         </Card>
-      )}
-
-      {/* Assessment in progress */}
-      {assessment && !attemptResult && (
-        <div className="space-y-6">
-          {/* Progress Indicator Strip */}
-          <div className="flex items-center justify-between text-xs font-medium text-text-secondary">
-            <span>
-              Question {currentIdx + 1} of {questions.length}
-            </span>
-            <div className="flex items-center gap-1.5">
-              {questions.map((q, qIndex) => {
-                const isAnswered = userAnswers[q.id] !== undefined;
-                return (
-                  <button
-                    key={q.id}
-                    onClick={() => setCurrentIdx(qIndex)}
-                    className={`w-6 h-6 rounded-md text-xs font-mono transition-all flex items-center justify-center border ${
-                      currentIdx === qIndex
-                        ? 'border-primary bg-primary text-white font-bold'
-                        : isAnswered
-                        ? 'border-primary/40 bg-primary/10 text-primary'
-                        : 'border-border bg-surface text-text-muted hover:border-text-secondary'
-                    }`}
-                  >
-                    {qIndex + 1}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Current Question Card */}
-          {currentQ && (
-            <div className="p-6 rounded-xl border border-border bg-surface space-y-5">
-              {/* Question metadata */}
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-                  Type: {currentQ.type.replace('_', ' ')}
-                </span>
-                <span className="text-xs px-2 py-0.5 rounded-full border border-border bg-surface-subtle font-mono text-text-secondary">
-                  Target: {currentQ.metricTarget} progress
-                </span>
-              </div>
-
-              {/* Prompt */}
-              <h3 className="text-base md:text-lg font-semibold text-text leading-snug">
-                {currentQ.prompt}
-              </h3>
-
-              {/* Code Snippet if present */}
-              {currentQ.codeSnippet && (
-                <div className="rounded-lg bg-surface-raised border border-border p-4 font-mono text-xs overflow-x-auto text-text">
-                  <pre>
-                    <code>{currentQ.codeSnippet}</code>
-                  </pre>
-                </div>
-              )}
-
-              {/* Options for MCQ */}
-              {currentQ.type === 'mcq' && currentQ.options && (
-                <div className="space-y-2 pt-2">
-                  {currentQ.options.map((opt, optIndex) => {
-                    const isSelected = userAnswers[currentQ.id] === optIndex;
-                    return (
-                      <button
-                        type="button"
-                        key={optIndex}
-                        onClick={() => handleSelectOption(currentQ.id, optIndex)}
-                        className={`w-full text-left p-3.5 rounded-lg border text-sm transition-all flex items-center gap-3 ${
-                          isSelected
-                            ? 'border-primary bg-primary/10 text-primary font-medium'
-                            : 'border-border bg-surface hover:bg-surface-subtle text-text'
-                        }`}
-                      >
-                        <span
-                          className={`w-5 h-5 rounded-full border flex items-center justify-center text-xs font-mono shrink-0 ${
-                            isSelected
-                              ? 'border-primary bg-primary text-white'
-                              : 'border-border text-text-muted'
-                          }`}
-                        >
-                          {String.fromCharCode(65 + optIndex)}
-                        </span>
-                        <span>{opt}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Conceptual or Code Scenario Textarea */}
-              {currentQ.type !== 'mcq' && (
-                <div className="space-y-2 pt-2">
-                  <label className="text-xs font-medium text-text-secondary">
-                    Provide your technical analysis or code solution:
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={userAnswers[currentQ.id] || ''}
-                    onChange={(e) => handleTextAnswer(currentQ.id, e.target.value)}
-                    placeholder="Explain the architectural considerations, runtime guarantees, or implementation..."
-                    className="w-full p-3 rounded-lg border border-border bg-surface text-sm text-text focus:outline-none focus:ring-2 focus:ring-primary/20"
-                  />
-                </div>
-              )}
-
-              {/* Navigation Bar */}
-              <div className="flex items-center justify-between pt-4 border-t border-border">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={currentIdx === 0}
-                  onClick={() => setCurrentIdx((i) => i - 1)}
-                >
-                  <ArrowLeft className="w-4 h-4 mr-1.5" />
-                  Previous
-                </Button>
-
-                {currentIdx < questions.length - 1 ? (
-                  <Button size="sm" onClick={() => setCurrentIdx((i) => i + 1)}>
-                    Next Question
-                    <ArrowRight className="w-4 h-4 ml-1.5" />
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    className="bg-primary text-white"
-                    disabled={isSubmitting}
-                    onClick={handleSubmit}
-                  >
-                    <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                    Submit Assessment
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Completed Results Screen */}
-      {attemptResult && (
-        <motion.div
-          initial={{ opacity: 0, scale: 0.98 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="space-y-6"
-        >
-          {/* Top Score Banner */}
-          <div className="p-6 rounded-xl border border-border bg-surface text-center space-y-3">
-            {/* Restrained checkmark per Part 0 */}
-            <motion.div
-              initial={{ scale: 0 }}
-              animate={{ scale: 1 }}
-              transition={{ type: 'spring', damping: 15 }}
-              className="w-12 h-12 mx-auto rounded-full bg-success/10 text-success flex items-center justify-center"
-            >
-              <CheckCircle2 className="w-6 h-6" />
-            </motion.div>
-            <h2 className="text-xl font-bold text-text">Assessment Complete</h2>
-            <div className="text-3xl font-extrabold text-primary font-mono">
-              {attemptResult.score_percent}%
-            </div>
-            <p className="text-xs text-text-secondary max-w-sm mx-auto">
-              Evaluation computed across three distinct competency metrics.
+        <Card className="min-w-0 space-y-4 p-4 sm:p-6">
+          <h2 className="text-lg font-bold">Assessment history</h2>
+          {history.isPending && <p role="status">Loading assessments…</p>}
+          {history.error && (
+            <p role="alert">
+              Could not load assessments.{' '}
+              <Button variant="link" onClick={() => void history.refetch()}>
+                Retry
+              </Button>
             </p>
-          </div>
-
-          {/* Three Separate Progress Bars per Section 0.4 */}
-          <div className="p-5 rounded-xl border border-border bg-surface space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-text-muted">
-                Competency Progression
-              </span>
-              <span className="text-[11px] text-text-muted">Time spent is never equated with progress</span>
-            </div>
-
-            <div className="space-y-3">
-              {/* Learning Progress (Primary Blue) */}
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span className="font-semibold text-primary flex items-center gap-1.5">
-                    <BookOpen className="w-3.5 h-3.5" />
-                    Learning Progress
-                  </span>
-                  <span className="font-mono text-text-secondary font-medium">
-                    {attemptResult.learning_score}%
-                  </span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden">
-                  <div
-                    className="h-full bg-primary rounded-full transition-all duration-500"
-                    style={{ width: `${attemptResult.learning_score}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Knowledge Progress (Teal) */}
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span className="font-semibold text-[#0D9488] dark:text-[#2DD4BF] flex items-center gap-1.5">
-                    <Brain className="w-3.5 h-3.5" />
-                    Knowledge Progress
-                  </span>
-                  <span className="font-mono text-text-secondary font-medium">
-                    {attemptResult.knowledge_score}%
-                  </span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden">
-                  <div
-                    className="h-full bg-[#0D9488] dark:bg-[#2DD4BF] rounded-full transition-all duration-500"
-                    style={{ width: `${attemptResult.knowledge_score}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Practical Progress (Orange) */}
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span className="font-semibold text-[#EA580C] dark:text-[#FB923C] flex items-center gap-1.5">
-                    <Code2 className="w-3.5 h-3.5" />
-                    Practical Progress
-                  </span>
-                  <span className="font-mono text-text-secondary font-medium">
-                    {attemptResult.practical_score}%
-                  </span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden">
-                  <div
-                    className="h-full bg-[#EA580C] dark:bg-[#FB923C] rounded-full transition-all duration-500"
-                    style={{ width: `${attemptResult.practical_score}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Question Breakdown */}
-          <div className="space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">
-              Question Explanations & Review
-            </h3>
-
-            {questions.map((q, idx) => {
-              const userAns = attemptResult.answers?.[q.id];
-              let isCorrect = false;
-              if (q.type === 'mcq') {
-                isCorrect = typeof userAns === 'number' && typeof q.correctOptionIndex === 'number' && userAns === q.correctOptionIndex;
-              } else {
-                const text = String(userAns || '').trim().toLowerCase();
-                const bogus = ['wrong', 'idk', 'dont know', "don't know", 'asdf', 'test', 'no', 'none', 'random', 'false'];
-                isCorrect = text.length >= 10 && !bogus.includes(text);
-              }
-
+          )}
+          {!history.data?.assessments.length && history.isSuccess && (
+            <p className="text-text-muted">New assessments will appear here.</p>
+          )}
+          <ul className="divide-y divide-border">
+            {history.data?.assessments.map((assessment) => {
+              const attempt = history.data.attempts.find(
+                (item) => item.assessment_id === assessment.id,
+              );
               return (
-                <div key={q.id} className="p-4 rounded-xl border border-border bg-surface space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      {isCorrect ? (
-                        <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
-                      ) : (
-                        <XCircle className="w-4 h-4 text-danger shrink-0" />
-                      )}
-                      <span className="text-xs font-bold text-text">Question {idx + 1}</span>
-                    </div>
-                    <Badge variant="outline" className="text-[10px]">
-                      {q.metricTarget}
-                    </Badge>
-                  </div>
-
-                  <p className="text-xs font-medium text-text pl-6">{q.prompt}</p>
-
-                  <div className="pl-6 pt-1 text-xs text-text-secondary bg-surface-subtle/50 p-2.5 rounded-lg border border-border/40 mt-1">
-                    <span className="font-semibold text-text block mb-0.5">Explanation:</span>
-                    {q.explanation}
-                  </div>
-                </div>
+                <li key={assessment.id}>
+                  <Link
+                    className="workspace-list-row justify-between"
+                    to={`/assessments/${assessment.id}`}
+                  >
+                    <span className="truncate">{assessment.title}</span>
+                    <span className="shrink-0 text-sm text-primary">
+                      {attempt
+                        ? `${attempt.score_percent}%`
+                        : assessment.started_at
+                          ? 'Resume'
+                          : 'Start'}{' '}
+                      <ChevronRight size={14} className="inline" />
+                    </span>
+                  </Link>
+                </li>
               );
             })}
+            {history.data?.attempts
+              .filter(
+                (attempt) =>
+                  !history.data.assessments.some((item) => item.id === attempt.assessment_id),
+              )
+              .map((attempt) => (
+                <li
+                  key={`${attempt.assessment_id}-${attempt.completed_at}`}
+                  className="workspace-list-row justify-between"
+                >
+                  <span className="truncate">
+                    {attempt.assessments?.title ?? 'Previous assessment'}
+                  </span>
+                  <span>{attempt.score_percent}%</span>
+                </li>
+              ))}
+          </ul>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function AssessmentPage({ id }: { id: string }) {
+  const cache = useQueryClient();
+  const user = useAuthStore((state) => state.session?.user.id);
+  const queryKey = ['assessment', user, id];
+  const endpoint = `/ai/assessments/${id}`;
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => apiRequest<Detail>(endpoint, { signal }),
+    staleTime: 60_000,
+  });
+  const start = useMutation({
+    mutationFn: () => apiRequest<Detail>(`${endpoint}/start`, { method: 'POST' }),
+    onSuccess: (data) => cache.setQueryData(queryKey, data),
+  });
+  const [changes, setChanges] = useState<AssessmentAnswers | null>(null);
+  const [draftError, setDraftError] = useState(false);
+  const [index, setIndex] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const assessment = query.data;
+  const answers = changes ?? assessment?.draft_answers ?? {};
+  const result = assessment?.result;
+  const expiresAt = assessment?.deadline ? Date.parse(assessment.deadline) : null;
+  const remaining = expiresAt === null ? null : Math.max(0, Math.ceil((expiresAt - now) / 1000));
+  const expired = remaining === 0;
+  const submit = useMutation({
+    mutationFn: () =>
+      apiRequest<AssessmentResult>(`${endpoint}/submit`, {
+        method: 'POST',
+        body: JSON.stringify({ answers }),
+      }),
+    onSuccess: (data) => {
+      cache.setQueryData<Detail>(queryKey, (value) => value && { ...value, result: data });
+      void cache.invalidateQueries({ queryKey: ['assessment-history', user] });
+    },
+  });
+
+  useEffect(() => {
+    if (!expiresAt || result) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [expiresAt, result]);
+
+  useEffect(() => {
+    if (!changes || expired || result) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void apiRequest(`${endpoint}/draft`, {
+        method: 'PATCH',
+        body: JSON.stringify({ answers: changes }),
+        signal: controller.signal,
+      })
+        .then(() => setDraftError(false))
+        .catch(() => {
+          if (!controller.signal.aborted) setDraftError(true);
+        });
+    }, 450);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [changes, endpoint, expired, result]);
+
+  const questions = assessment?.questions ?? [];
+  const question = questions[index];
+  const answered = questions.filter(
+    ({ id: key }) => typeof answers[key] === 'number' || Boolean(String(answers[key] ?? '').trim()),
+  ).length;
+
+  return (
+    <div className="workspace-page mx-auto max-w-4xl">
+      <Link className="inline-flex items-center gap-2 text-primary" to="/assessments">
+        <ArrowLeft size={16} />
+        All assessments
+      </Link>
+      <header className="workspace-page-header">
+        <div>
+          <h1>{assessment?.title ?? 'Assessment'}</h1>
+          {assessment && (
+            <p>
+              {formats.find((format) => format.id === assessment.configuration.questionType)?.label}{' '}
+              · {assessment.configuration.questionCount} questions
+            </p>
+          )}
+        </div>
+        {remaining !== null && !result && (
+          <span className="inline-flex items-center gap-2 font-mono tabular-nums">
+            <Clock size={16} />
+            {formatTimestamp(remaining)}
+          </span>
+        )}
+      </header>
+      {query.isPending && <p role="status">Loading assessment…</p>}
+      {query.error && (
+        <p className="text-danger" role="alert">
+          {query.error.message}
+        </p>
+      )}
+      {assessment && !assessment.started_at && (
+        <Card className="space-y-4 p-6">
+          <p>
+            {assessment.configuration.timeLimitMinutes
+              ? `Your ${assessment.configuration.timeLimitMinutes}-minute timer starts when you begin.`
+              : 'Take this assessment at your own pace.'}
+          </p>
+          {start.error && (
+            <p className="text-danger" role="alert">
+              {start.error.message}
+            </p>
+          )}
+          <Button onClick={() => start.mutate()} isLoading={start.isPending}>
+            Start assessment
+          </Button>
+        </Card>
+      )}
+      {result && <Results result={result} questions={questions} />}
+      {!result && question && (
+        <Card className="space-y-5 p-4 sm:p-7">
+          <div className="flex flex-wrap justify-between gap-2 text-text-secondary">
+            <span>
+              Question {index + 1} of {questions.length}
+            </span>
+            <span>{answered} answered</span>
           </div>
-        </motion.div>
+          <nav className="flex flex-wrap gap-1.5" aria-label="Questions">
+            {questions.map(({ id: key }, number) => (
+              <Button
+                key={key}
+                size="sm"
+                variant={index === number ? 'default' : 'secondary'}
+                aria-current={index === number ? 'step' : undefined}
+                aria-label={`Question ${number + 1}${answers[key] !== undefined && answers[key] !== '' ? ', answered' : ', unanswered'}`}
+                onClick={() => setIndex(number)}
+              >
+                {number + 1}
+                {answers[key] !== undefined && answers[key] !== '' && <Check size={12} />}
+              </Button>
+            ))}
+          </nav>
+          <fieldset className="space-y-3" disabled={expired || submit.isPending}>
+            <legend className="mb-3 text-lg font-bold">{question.prompt}</legend>
+            {question.type === 'mcq' ? (
+              question.options.map((option, number) => (
+                <label
+                  key={option}
+                  className="flex gap-3 rounded-control border border-border p-3 hover:bg-surface-subtle"
+                >
+                  <input
+                    type="radio"
+                    name={question.id}
+                    checked={answers[question.id] === number}
+                    onChange={() => setChanges({ ...answers, [question.id]: number })}
+                  />
+                  {option}
+                </label>
+              ))
+            ) : (
+              <textarea
+                key={question.id}
+                aria-label="Written answer"
+                className="workspace-textarea min-h-40 w-full"
+                maxLength={8000}
+                value={String(answers[question.id] ?? '')}
+                onChange={(e) => setChanges({ ...answers, [question.id]: e.target.value })}
+              />
+            )}
+          </fieldset>
+          {draftError && (
+            <p role="status" className="text-danger">
+              Your latest changes could not be saved automatically.
+            </p>
+          )}
+          {expired && (
+            <p role="status">Time is up. Submit the answers saved before the time limit.</p>
+          )}
+          {submit.error && (
+            <p role="alert" className="text-danger">
+              {submit.error.message}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" disabled={!index} onClick={() => setIndex(index - 1)}>
+              <ArrowLeft size={16} />
+              Previous
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={index === questions.length - 1}
+              onClick={() => setIndex(index + 1)}
+            >
+              Next
+              <ArrowRight size={16} />
+            </Button>
+            <Button
+              className="sm:ml-auto"
+              isLoading={submit.isPending}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Submit this assessment? ${questions.length - answered} unanswered.`,
+                  )
+                )
+                  submit.mutate();
+              }}
+            >
+              Submit assessment
+            </Button>
+          </div>
+        </Card>
       )}
     </div>
   );
 }
 
+function Results({
+  result,
+  questions,
+}: {
+  result: AssessmentResult;
+  questions: PublicAssessmentQuestion[];
+}) {
+  const topics = new Map<string, { earned: number; maximum: number }>();
+  for (const row of result.review ?? []) {
+    const points = topics.get(row.topic) ?? { earned: 0, maximum: 0 };
+    topics.set(row.topic, {
+      earned: points.earned + row.earned,
+      maximum: points.maximum + row.maximum,
+    });
+  }
+  const rows = result.review ?? [];
+  return (
+    <>
+      <Card className="space-y-4 p-5">
+        <h2 className="text-2xl font-bold">{result.score_percent}%</h2>
+        <p>
+          {rows.reduce((sum, row) => sum + row.earned, 0)} of{' '}
+          {rows.reduce((sum, row) => sum + row.maximum, 0)} marks
+        </p>
+        <ul className="grid gap-2 sm:grid-cols-2">
+          {[...topics].map(([topic, points]) => (
+            <li key={topic} className="rounded-control border border-border p-3">
+              <strong>{topic}</strong>
+              <span className="block text-text-muted">
+                {points.earned}/{points.maximum} ·{' '}
+                {points.earned === points.maximum ? 'Strength' : 'Review this topic'}
+                {points.earned < points.maximum && (
+                  <Link
+                    className="mt-1 block font-semibold text-primary"
+                    to={`/roadmaps?topic=${encodeURIComponent(topic)}`}
+                  >
+                    Plan a review of {topic}
+                  </Link>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <Link className="inline-flex font-semibold text-primary" to="/roadmaps">
+          Plan your next study topics
+        </Link>
+      </Card>
+      <ol className="grid gap-3">
+        {rows.map(
+          ({ id, earned, maximum, feedback, aiGraded, correctOption, selectedOption }, index) => {
+            const question = questions.find((item) => item.id === id);
+            return (
+              <li key={id}>
+                <Card className="space-y-2 p-4">
+                  <p className="text-sm text-text-muted">
+                    {index + 1}. {earned}/{maximum} marks{aiGraded ? ' · AI-assisted feedback' : ''}
+                  </p>
+                  <h3 className="font-bold">{question?.prompt}</h3>
+                  {correctOption !== undefined && question?.type === 'mcq' && (
+                    <p className="text-sm font-semibold text-primary">
+                      Correct answer: {question.options[correctOption]}
+                    </p>
+                  )}
+                  {question?.type === 'mcq' && (
+                    <p className="text-sm text-text-secondary">
+                      {selectedOption === undefined
+                        ? 'Unanswered'
+                        : `Your choice: ${question.options[selectedOption]}`}
+                    </p>
+                  )}
+                  <p>{feedback}</p>
+                </Card>
+              </li>
+            );
+          },
+        )}
+      </ol>
+    </>
+  );
+}
