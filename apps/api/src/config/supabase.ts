@@ -12,21 +12,21 @@ if (typeof (globalThis as unknown as { WebSocket?: unknown }).WebSocket === 'und
  * instances are sleeping, unreachable, unmigrated, or in test environments.
  */
 const boundedFetch: typeof fetch = async (url, options = {}) => {
-  if (process.env.NODE_ENV === 'test' || String(url).includes('test.supabase.co')) {
-    return new Response(JSON.stringify({ message: 'Database unavailable in offline tests' }), {
-      status: 503,
-      headers: { 'Content-Type': 'application/json' },
-    });
+  if (env.NODE_ENV === 'test') {
+    return Response.json({ code: 'OFFLINE_TEST', message: 'Offline test' }, { status: 503 });
   }
   const timeout = AbortSignal.timeout(6500);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   try {
     return await fetch(url, { ...options, signal });
-  } catch {
-    return new Response(JSON.stringify({ message: 'Database request failed' }), {
-      status: 503,
-      headers: { 'Content-Type': 'application/json' },
-    });
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    return timeout.aborted
+      ? Response.json({ code: 'TRANSPORT_TIMEOUT', message: 'Database timeout' }, { status: 504 })
+      : Response.json(
+          { code: 'TRANSPORT_NETWORK', message: 'Database network failure' },
+          { status: 503 },
+        );
   }
 };
 
@@ -46,6 +46,13 @@ export const supabaseAdmin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE
   },
 });
 
+export const supabaseAuth = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
+  auth: { autoRefreshToken: false, persistSession: false },
+  global: {
+    fetch: (url, options = {}) => fetch(url, { ...options, signal: AbortSignal.timeout(8000) }),
+  },
+});
+
 /**
  * Create a user-scoped Supabase client using the user's JWT.
  * This client respects Row Level Security policies.
@@ -53,13 +60,7 @@ export const supabaseAdmin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE
 export function createUserClient(accessToken: string) {
   return createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
     db: { retry: false },
-    global: {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      fetch: boundedFetch,
-    },
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
+    accessToken: async () => accessToken,
+    global: { fetch: boundedFetch },
   });
 }

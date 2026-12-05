@@ -119,7 +119,7 @@ const DesignSystemPage = lazy(() =>
 
 function PlaygroundRoute() {
   const settings = useWorkspacePreferences();
-  if (settings.isPending) return <LoadingScreen />;
+  if (settings.isPending) return <LoadingScreen destination="workspace" />;
   if (!settings.data?.playgroundEnabled) return <Navigate to="/profile" replace />;
   return <CodePlaygroundPage />;
 }
@@ -134,7 +134,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
   if (isLoading) return <LoadingScreen />;
   if (!session) return <Navigate to="/login" replace />;
-  return <Suspense fallback={<LoadingScreen />}>{children}</Suspense>;
+  return <Suspense fallback={<LoadingScreen destination="workspace" />}>{children}</Suspense>;
 }
 
 function GuestRoute({ children }: { children: React.ReactNode }) {

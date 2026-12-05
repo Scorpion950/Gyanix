@@ -242,19 +242,7 @@ usersRouter.get(
         .eq('user_id', user.id)
         .maybeSingle();
 
-      if (error) throw new Error(error.message);
-
-      if (!data) {
-        const { data: newRow } = await supabaseAdmin
-          .from('user_settings')
-          .insert({ user_id: user.id })
-          .select()
-          .single();
-        res.json({ success: true, data: newRow });
-        return;
-      }
-
-      res.json({ success: true, data });
+      res.json({ success: true, data: visibleRecord(data, error, 'Profile settings') });
     } catch (err) {
       next(err);
     }
@@ -287,7 +275,7 @@ usersRouter.put(
         .select()
         .single();
 
-      if (error) throw new Error(error.message);
+      assertDb(error);
 
       res.json({ success: true, data: updated });
     } catch (err) {
@@ -324,8 +312,8 @@ usersRouter.get(
       .select('playground_enabled')
       .eq('user_id', user.id)
       .maybeSingle();
-    assertDb(error);
-    res.json({ success: true, data: { playgroundEnabled: data?.playground_enabled ?? false } });
+    const settings = visibleRecord(data, error, 'Workspace preferences');
+    res.json({ success: true, data: { playgroundEnabled: settings.playground_enabled } });
   }),
 );
 

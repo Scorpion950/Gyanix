@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
-import { createClient } from '@supabase/supabase-js';
-import { env } from '../config/env.js';
+import { supabaseAdmin, supabaseAuth } from '../config/supabase.js';
+import { assertDb } from '../services/database.js';
+import { createError } from './errorHandler.js';
 
 export interface AuthenticatedRequest extends Request {
   user: {
@@ -17,11 +18,7 @@ export interface AuthenticatedRequest extends Request {
  * Attaches the verified user to req.user.
  * Never trusts user-editable data for roles — roles come from our roles table.
  */
-export async function requireAuth(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void> {
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
     res.status(401).json({
@@ -38,7 +35,9 @@ export async function requireAuth(
     // NEVER trust an unverified JWT payload in development or production.
     if (process.env.NODE_ENV === 'test' && process.env.VITEST) {
       try {
-        const payload = JSON.parse(Buffer.from(token.split('.')[1] || '', 'base64url').toString('utf8'));
+        const payload = JSON.parse(
+          Buffer.from(token.split('.')[1] || '', 'base64url').toString('utf8'),
+        );
         if (typeof payload.sub === 'string' && payload.sub.startsWith('test-')) {
           (req as AuthenticatedRequest).user = {
             id: payload.sub,
@@ -56,11 +55,17 @@ export async function requireAuth(
 
     // Ask Supabase to verify the signature and expiry. A network failure must
     // fail closed, not become an authentication bypass.
-    const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
-      auth: { autoRefreshToken: false, persistSession: false },
-      global: { fetch: (url, options = {}) => fetch(url, { ...options, signal: AbortSignal.timeout(8000) }) },
-    });
-    const { data, error } = await supabase.auth.getUser(token);
+    const { data, error } = await supabaseAuth.auth.getUser(token);
+    if (error && (!error.status || error.status >= 500)) {
+      next(
+        createError(
+          'Session verification is temporarily unavailable. Try again shortly.',
+          503,
+          'AUTH_UNAVAILABLE',
+        ),
+      );
+      return;
+    }
     const verifiedUser = error ? null : data.user;
 
     if (verifiedUser) {
@@ -79,10 +84,13 @@ export async function requireAuth(
       error: { code: 'INVALID_TOKEN', message: 'Invalid or expired session' },
     });
   } catch {
-    res.status(401).json({
-      success: false,
-      error: { code: 'AUTH_FAILED', message: 'Authentication verification failed' },
-    });
+    next(
+      createError(
+        'Session verification is temporarily unavailable. Try again shortly.',
+        503,
+        'AUTH_UNAVAILABLE',
+      ),
+    );
   }
 }
 
@@ -91,20 +99,20 @@ export async function requireAuth(
  * Must be used after requireAuth.
  * Roles are always read from our server-controlled roles table.
  */
-export async function requireAdmin(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void> {
+export async function requireAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authReq = req as AuthenticatedRequest;
-  const { supabaseAdmin } = await import('../config/supabase.js');
-
-  const { data: roleRow } = await supabaseAdmin
+  const { data: roleRow, error } = await supabaseAdmin
     .from('roles')
     .select('role')
     .eq('user_id', authReq.user.id)
     .eq('role', 'admin')
     .maybeSingle();
+  try {
+    assertDb(error);
+  } catch (failure) {
+    next(failure);
+    return;
+  }
 
   if (!roleRow) {
     res.status(403).json({
@@ -127,14 +135,18 @@ export async function requireModerator(
   next: NextFunction,
 ): Promise<void> {
   const authReq = req as AuthenticatedRequest;
-  const { supabaseAdmin } = await import('../config/supabase.js');
-
-  const { data: roleRow } = await supabaseAdmin
+  const { data: roleRows, error } = await supabaseAdmin
     .from('roles')
     .select('role')
     .eq('user_id', authReq.user.id)
-    .in('role', ['admin', 'moderator'])
-    .maybeSingle();
+    .in('role', ['admin', 'moderator']);
+  try {
+    assertDb(error);
+  } catch (failure) {
+    next(failure);
+    return;
+  }
+  const roleRow = roleRows?.find((row) => row.role === 'admin') ?? roleRows?.[0];
 
   if (!roleRow) {
     res.status(403).json({

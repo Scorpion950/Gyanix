@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 export interface AppError extends Error {
   statusCode?: number;
   code?: string;
+  databaseCode?: string;
 }
 
 /** No credentials or user-provided request data should reach server logs. */
@@ -21,7 +22,7 @@ export function sanitizeLogMessage(message: string): string {
  * Global error handler.
  * Never exposes stack traces or internal details to the client.
  */
-export function errorHandler(err: any, _req: Request, res: Response, _next: NextFunction): void {
+export function errorHandler(err: any, req: Request, res: Response, _next: NextFunction): void {
   // Gracefully handle Zod validation errors
   if (err?.name === 'ZodError' || Array.isArray(err?.issues)) {
     const firstIssue = err.issues?.[0];
@@ -36,13 +37,28 @@ export function errorHandler(err: any, _req: Request, res: Response, _next: Next
   }
 
   const statusCode = err.statusCode ?? 500;
-  const code = err.code ?? 'INTERNAL_ERROR';
+  const code =
+    typeof err.code === 'string' && /^[A-Z0-9_]{2,40}$/.test(err.code)
+      ? err.code
+      : 'INTERNAL_ERROR';
 
   // Log internally (never log sensitive data like passwords or tokens)
-  if (statusCode >= 500) {
-    // Keep stack traces and raw provider error objects out of terminal output:
-    // their URLs and message fields can contain API keys or submitted passwords.
-    console.error(`[error] ${statusCode} Request failed (${sanitizeLogMessage(String(code))})`);
+  if (statusCode >= 500 || (statusCode === 403 && err.databaseCode === '42501')) {
+    const section =
+      req.path.match(
+        /^\/api\/(admin|ai|analytics|auth|challenges|coding|feed|learning-paths|messages|notes|notifications|ready|rooms|search|users)(?:\/|$)/,
+      )?.[1] ?? 'other';
+    const route = req.route?.path;
+    const routeTemplate =
+      typeof route === 'string' && /^\/[a-zA-Z0-9/_:-]*$/.test(route) ? route : '';
+    const databaseCode =
+      typeof err.databaseCode === 'string' && /^[A-Z0-9_]{2,32}$/.test(err.databaseCode)
+        ? ` db=${err.databaseCode}`
+        : '';
+    // Log the static route and safe codes. Provider messages can contain private data.
+    console.error(
+      `[error] ${req.method} /api/${section}${routeTemplate} ${statusCode} ${code}${databaseCode}`,
+    );
   }
 
   // Only these application codes carry fixed, user-facing upstream error messages.
@@ -53,6 +69,10 @@ export function errorHandler(err: any, _req: Request, res: Response, _next: Next
     'YOUTUBE_NOT_CONFIGURED',
     'YOUTUBE_UNAVAILABLE',
     'DATABASE_UNAVAILABLE',
+    'DATABASE_SCHEMA_MISMATCH',
+    'DATABASE_CONFIGURATION',
+    'DATABASE_TIMEOUT',
+    'AUTH_UNAVAILABLE',
     'RUNNER_UNAVAILABLE',
     'RUNNER_BUSY',
   ];

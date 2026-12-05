@@ -1,3 +1,4 @@
+import { assertDb } from './database.js';
 import { supabaseAdmin } from '../config/supabase.js';
 
 export const adminService = {
@@ -50,7 +51,7 @@ export const adminService = {
       .eq('status', 'pending')
       .order('created_at', { ascending: false });
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
     return data || [];
   },
 
@@ -82,7 +83,7 @@ export const adminService = {
       .select()
       .single();
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
 
     // Audit log
     await supabaseAdmin.from('audit_logs').insert({
@@ -111,7 +112,7 @@ export const adminService = {
       .order('created_at', { ascending: false })
       .limit(limit);
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
     return data || [];
   },
 };

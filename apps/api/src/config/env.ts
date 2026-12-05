@@ -1,5 +1,13 @@
-import 'dotenv/config';
+import { config } from 'dotenv';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+
+config({
+  path: ['.env.local', '.env'].map((name) =>
+    fileURLToPath(new URL(`../../${name}`, import.meta.url)),
+  ),
+  quiet: true,
+});
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -8,7 +16,6 @@ const EnvSchema = z.object({
   SUPABASE_URL: z.string().url('SUPABASE_URL must be a valid URL'),
   SUPABASE_ANON_KEY: z.string().min(1, 'SUPABASE_ANON_KEY is required'),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1, 'SUPABASE_SERVICE_ROLE_KEY is required'),
-  SUPABASE_JWT_SECRET: z.string().min(1, 'SUPABASE_JWT_SECRET is required'),
   // CORS
   ALLOWED_ORIGINS: z.string().default('http://localhost:5173'),
   APP_URL: z.string().url().default('http://localhost:5173'),
@@ -42,7 +49,6 @@ function validateEnv() {
       SUPABASE_URL: 'https://test.supabase.co',
       SUPABASE_ANON_KEY: 'test-anon-key',
       SUPABASE_SERVICE_ROLE_KEY: 'test-service-key',
-      SUPABASE_JWT_SECRET: 'test-jwt-secret-at-least-32-characters-long',
       ALLOWED_ORIGINS: 'http://localhost:5173',
       APP_URL: 'http://localhost:5173',
       API_URL: 'http://localhost:3001',

@@ -27,7 +27,7 @@ if (fs.existsSync(webEnvPath)) {
   const webContent = `# apps/web — Frontend Environment
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
-VITE_API_URL=http://localhost:3001/api
+VITE_API_URL=/api
 VITE_APP_URL=http://localhost:5173
 `;
   fs.writeFileSync(webEnvPath, webContent, 'utf8');
@@ -43,7 +43,6 @@ if (fs.existsSync(apiEnvPath)) {
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_ANON_KEY=your-supabase-anon-key
 SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
-SUPABASE_JWT_SECRET=your-supabase-jwt-secret
 
 GEMINI_API_KEY=your-gemini-api-key
 ENCRYPTION_KEY=${generatedKey}

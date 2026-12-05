@@ -1,4 +1,4 @@
-﻿@import '../../styles/public-brand.css';
+@import '../../styles/public-brand.css';
 
 .gyanix-auth {
   --background: 33 62% 96%;
@@ -64,20 +64,12 @@
   rotate: -17deg;
 }
 
-.auth-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  width: fit-content;
-  color: var(--brand-ink);
-  font-family: var(--brand-heading);
-  font-size: 26px;
-  font-weight: 800;
-  letter-spacing: -0.075em;
-  line-height: 1;
+.gyanix-auth .brand-logo {
+  --brand-logo-gap: 4px;
+  --brand-logo-type-size: 26px;
+  --brand-logo-tracking: -0.075em;
 }
 
-.auth-brand svg,
 .auth-story-body h2 em {
   color: var(--brand-rust);
 }

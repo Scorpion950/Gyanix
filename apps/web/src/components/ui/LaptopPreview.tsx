@@ -1,4 +1,4 @@
-﻿import type { CSSProperties } from 'react';
+import type { CSSProperties } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
   ArrowDown,
@@ -14,7 +14,7 @@ import {
   Users,
   Video,
 } from 'lucide-react';
-import { GyanixLogoMark } from '@/assets/Logo.tsx';
+import { BrandLogo } from '@/components/ui/BrandLogo.tsx';
 import './laptop-preview.css';
 
 const views = [
@@ -62,27 +62,43 @@ export function LaptopPreview() {
           <div className="preview-screen">
             {views.map(({ id, label }) => (
               <Tabs.Content value={id} className="preview-panel" key={id}>
-                <div className="preview-sidebar" aria-hidden="true">
-                  <div className="preview-brand">
-                    <GyanixLogoMark size={23} monochrome aria-hidden="true" />
-                    <strong>Gyanix</strong>
-                  </div>
+                <div className="preview-sidebar">
+                  <BrandLogo
+                    className="preview-brand"
+                    destination="home"
+                    surface="light"
+                    size={23}
+                  />
                   {views.map(({ id: item, label: name, icon: Icon }) => (
-                    <div key={item} className="preview-sidebar-row" data-active={item === id}>
+                    <div
+                      key={item}
+                      className="preview-sidebar-row"
+                      data-active={item === id}
+                      aria-hidden="true"
+                    >
                       <Icon size={14} />
                       {name}
                     </div>
                   ))}
-                  <div className="preview-profile">
+                  <div className="preview-profile" aria-hidden="true">
                     <span>AM</span>Alex Morgan
                   </div>
                 </div>
                 <div className="preview-main">
                   <div className="preview-topline">
-                    <span>
-                      <span className="preview-crumb">Workspace / </span>
-                      {label}
-                    </span>
+                    <div className="preview-heading-group">
+                      <BrandLogo
+                        className="preview-mobile-brand"
+                        destination="home"
+                        surface="light"
+                        size={21}
+                        markOnly
+                      />
+                      <span>
+                        <span className="preview-crumb">Workspace / </span>
+                        {label}
+                      </span>
+                    </div>
                     <span className="preview-sample">Sample data</span>
                   </div>
                   <ProductPreview view={id} />

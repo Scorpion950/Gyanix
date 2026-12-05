@@ -1,10 +1,13 @@
 import { apiRequest } from '@/lib/api.ts';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar.tsx';
 import { TopBar } from './TopBar.tsx';
 import { UniversalSearchModal } from '@/components/search/UniversalSearchModal.tsx';
 import { useUIStore } from '@/stores/uiStore.ts';
+import { useAuthStore } from '@/stores/authStore.ts';
+import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { cn } from '@/lib/utils.ts';
 import './workspace.css';
 
@@ -17,6 +20,8 @@ import './workspace.css';
 export function AppShell() {
   const { sidebarCollapsed: _sidebarCollapsed, focusMode } = useUIStore();
   const [searchOpen, setSearchOpen] = useState(false);
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+  const userId = useAuthStore((state) => state.session?.user.id);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -29,16 +34,14 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  useEffect(() => {
-    const report = () => {
-      if (document.visibilityState === 'visible') {
-        void apiRequest('/users/presence', { method: 'POST' }).catch(() => {});
-      }
-    };
-    report();
-    const timer = window.setInterval(report, 120_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  useQuery({
+    queryKey: ['presence', userId],
+    queryFn: () => apiRequest<null>('/users/presence', { method: 'POST' }),
+    enabled: Boolean(userId),
+    staleTime: 120_000,
+    refetchInterval: pollWithBackoff(120_000),
+    retry: false,
+  });
 
   return (
     <div
@@ -71,7 +74,7 @@ export function AppShell() {
       </div>
 
       {/* Universal Search Modal (Ctrl/Cmd + K) */}
-      <UniversalSearchModal isOpen={searchOpen} onClose={() => setSearchOpen(false)} />
+      {searchOpen && <UniversalSearchModal isOpen={searchOpen} onClose={closeSearch} />}
     </div>
   );
 }

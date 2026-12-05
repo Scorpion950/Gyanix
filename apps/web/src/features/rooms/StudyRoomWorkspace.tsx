@@ -1,3 +1,4 @@
+import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -64,7 +65,7 @@ function RoomPage({ id }: { id: string }) {
   const query = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => apiRequest<Room>(endpoint, { signal }),
-    refetchInterval: 5000,
+    refetchInterval: pollWithBackoff(5000),
     retry: false,
   });
   const room = query.data;
@@ -73,7 +74,8 @@ function RoomPage({ id }: { id: string }) {
     queryKey: chatKey,
     queryFn: ({ signal }) => apiRequest<Message[]>(`${endpoint}/chat`, { signal }),
     enabled: Boolean(room),
-    refetchInterval: 12_000,
+    refetchInterval: pollWithBackoff(12_000),
+    retry: false,
   });
   const host = Boolean(userId && userId === room?.host_id);
   const canControl = host || !!room?.allow_participant_control;

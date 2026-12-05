@@ -1,4 +1,4 @@
-﻿.landing-laptop {
+.landing-laptop {
   text-align: left;
 }
 
@@ -166,18 +166,21 @@
 }
 
 .preview-brand {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 3px 15px;
-  color: #2d1d14;
-  font-family: var(--brand-heading);
-  font-size: 16px;
-  letter-spacing: -0.065em;
+  margin: 3px 3px 12px;
+  --brand-logo-gap: 3px;
+  --brand-logo-type-size: 16px;
+  --brand-logo-weight: 700;
+  --brand-logo-tracking: -0.065em;
 }
 
-.preview-brand svg {
-  color: var(--preview-orange);
+.preview-heading-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.preview-topline .preview-mobile-brand {
+  display: none;
 }
 
 .preview-sidebar-row {
@@ -742,6 +745,10 @@
 
   .preview-sidebar {
     display: none;
+  }
+
+  .preview-topline .preview-mobile-brand {
+    display: inline-flex;
   }
 }
 

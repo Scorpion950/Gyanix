@@ -1,6 +1,6 @@
-﻿import { Link, Outlet } from 'react-router-dom';
+import { Link, Outlet } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { GyanixLogoMark } from '@/assets/Logo.tsx';
+import { BrandLogo } from '@/components/ui/BrandLogo.tsx';
 import './auth-layout.css';
 
 export function AuthLayout() {
@@ -8,7 +8,7 @@ export function AuthLayout() {
     <div className="gyanix-auth">
       <div className="auth-shell">
         <aside className="auth-story" aria-label="About Gyanix">
-          <AuthBrand />
+          <BrandLogo destination="home" surface="light" size={37} />
           <div className="auth-story-body">
             <h2>
               Make room
@@ -21,7 +21,7 @@ export function AuthLayout() {
 
         <main className="auth-main" id="main-content" tabIndex={-1}>
           <div className="auth-mobile-brand">
-            <AuthBrand />
+            <BrandLogo destination="home" surface="light" size={37} />
           </div>
           <div className="auth-main-inner">
             <div className="auth-actions">
@@ -36,14 +36,5 @@ export function AuthLayout() {
         </main>
       </div>
     </div>
-  );
-}
-
-function AuthBrand() {
-  return (
-    <Link to="/" className="auth-brand" aria-label="Gyanix home">
-      <GyanixLogoMark size={37} monochrome aria-hidden="true" />
-      <span>Gyanix</span>
-    </Link>
   );
 }

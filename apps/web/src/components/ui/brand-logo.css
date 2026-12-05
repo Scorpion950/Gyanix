@@ -1,0 +1,44 @@
+.brand-logo {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--brand-logo-gap, 0.1875em);
+  width: fit-content;
+  color: hsl(var(--text));
+  --brand-logo-ink: hsl(var(--primary));
+  text-decoration: none;
+}
+
+.brand-logo[data-surface='light'] {
+  color: #241a16;
+  --brand-logo-ink: #a83a12;
+}
+
+.brand-logo[data-surface='dark'] {
+  color: #fff8f0;
+  --brand-logo-ink: #ffb45b;
+}
+
+.brand-logo:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
+
+.brand-logo-icon {
+  display: block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background-color: var(--brand-logo-ink);
+  mask: url('/gyanix.svg') center / contain no-repeat;
+}
+
+.brand-logo-wordmark {
+  font-family: 'Plus Jakarta SansVariable', system-ui, sans-serif;
+  font-size: var(--brand-logo-type-size, 0.72em);
+  font-weight: var(--brand-logo-weight, 800);
+  line-height: 1;
+  letter-spacing: var(--brand-logo-tracking, -0.07em);
+  white-space: nowrap;
+}

@@ -8,6 +8,12 @@ BEGIN
 END;
 $$;
 
+SELECT pg_temp.expect(has_table_privilege('service_role','public.profiles','SELECT'),'server role can query profiles through the Data API');
+SELECT pg_temp.expect(has_table_privilege('authenticated','public.notes','INSERT'),'authenticated users have access to the notes policy');
+SELECT pg_temp.expect(NOT has_table_privilege('authenticated','public.assessments','SELECT'),'assessment answers remain server-only');
+SELECT pg_temp.expect(NOT has_function_privilege('authenticated','public.get_admin_kpi_summary()','EXECUTE'),'administrative summary stays server-only');
+SELECT pg_temp.expect(has_column_privilege('authenticated','public.notifications','is_read','UPDATE'),'notification read state can be persisted');
+
 INSERT INTO auth.users (id,email,raw_user_meta_data) VALUES
  ('10000000-0000-4000-8000-000000000001','workspace-alice@example.test','{"username":"test_alice","full_name":"Alice"}'),
  ('10000000-0000-4000-8000-000000000002','workspace-bob@example.test','{"username":"test_alice","full_name":"Bob"}'),

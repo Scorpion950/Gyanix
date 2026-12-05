@@ -1,67 +1,62 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
+import { z } from 'zod';
+import { createUserClient } from '../config/supabase.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { asyncRoute } from '../middleware/asyncRoute.js';
+import { recordId } from '../services/database.js';
 import { notificationService } from '../services/notificationService.js';
-import type { Request, Response, NextFunction } from 'express';
 
 export const notificationsRouter = Router();
-
 notificationsRouter.use(requireAuth);
 
-/**
- * GET /api/notifications
- * Get user's notifications paginated
- */
-notificationsRouter.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const limit = Math.min(Number(req.query['limit']) || 20, 50);
-    const offset = Number(req.query['offset']) || 0;
+function context(req: Request) {
+  const { user, accessToken } = req as AuthenticatedRequest;
+  return { db: createUserClient(accessToken), userId: user.id };
+}
 
-    const result = await notificationService.list(user.id, limit, offset);
-    res.json({ success: true, data: result });
-  } catch (err) {
-    next(err);
-  }
-});
+notificationsRouter.get(
+  '/',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    const { limit, offset } = z
+      .object({
+        limit: z.coerce.number().int().min(1).max(50).default(20),
+        offset: z.coerce.number().int().min(0).max(10_000).default(0),
+      })
+      .parse(req.query);
+    res.json({ success: true, data: await notificationService.list(db, userId, limit, offset) });
+  }),
+);
 
-/**
- * GET /api/notifications/unread-count
- */
-notificationsRouter.get('/unread-count', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const count = await notificationService.getUnreadCount(user.id);
-    res.json({ success: true, data: { count } });
-  } catch (err) {
-    next(err);
-  }
-});
+notificationsRouter.get(
+  '/unread-count',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    res.json({
+      success: true,
+      data: { count: await notificationService.getUnreadCount(db, userId) },
+    });
+  }),
+);
 
-/**
- * PATCH /api/notifications/:id/read
- */
-notificationsRouter.patch('/:id/read', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    const { id } = req.params as { id: string };
-
-    await notificationService.markAsRead(user.id, id);
+notificationsRouter.patch(
+  '/:id/read',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    const { id } = await notificationService.markAsRead(
+      db,
+      userId,
+      recordId.parse(req.params['id']),
+    );
     res.json({ success: true, data: { id, isRead: true } });
-  } catch (err) {
-    next(err);
-  }
-});
+  }),
+);
 
-/**
- * POST /api/notifications/mark-all-read
- */
-notificationsRouter.post('/mark-all-read', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  try {
-    const { user } = req as AuthenticatedRequest;
-    await notificationService.markAllAsRead(user.id);
+notificationsRouter.post(
+  '/mark-all-read',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    await notificationService.markAllAsRead(db, userId);
     res.json({ success: true, data: { allRead: true } });
-  } catch (err) {
-    next(err);
-  }
-});
-
+  }),
+);

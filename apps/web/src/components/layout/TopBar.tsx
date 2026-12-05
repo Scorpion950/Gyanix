@@ -22,8 +22,8 @@ import { supabase } from '@/lib/supabase.ts';
 import { ThemeToggle } from '@/components/ui/ThemeToggle.tsx';
 import { NotificationBell } from './NotificationBell.tsx';
 import { cn } from '@/lib/utils.ts';
-import { GyanixLogoMark } from '@/assets/Logo.tsx';
-import { useNavigate, Link } from 'react-router-dom';
+import { BrandLogo } from '@/components/ui/BrandLogo.tsx';
+import { useNavigate } from 'react-router-dom';
 
 export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
   const session = useAuthStore((state) => state.session);
@@ -134,22 +134,12 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
         <Menu size={20} strokeWidth={1.5} />
       </button>
 
-      {/* Mobile logo — always clickable and redirects to dashboard */}
-      <div className="lg:hidden flex items-center">
-        <Link
-          to="/dashboard"
-          className="flex items-center gap-2 focus:outline-none"
-          title="Go to Dashboard"
-        >
-          <GyanixLogoMark monochrome className="h-6 w-6 text-primary flex-shrink-0" />
-          <span className="workspace-mobile-wordmark font-heading font-semibold text-sm text-text-default">
-            Gyanix
-          </span>
-        </Link>
+      <div className="workspace-mobile-brand shrink-0 lg:hidden">
+        <BrandLogo destination="workspace" size={24} />
       </div>
 
       {/* Search — desktop */}
-      <div className="hidden md:flex flex-1 max-w-lg">
+      <div className="hidden min-w-0 max-w-lg flex-1 md:flex">
         <button
           onClick={onSearchClick}
           className={cn(
@@ -162,7 +152,7 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
           aria-keyshortcuts="Control+K"
         >
           <Search size={14} strokeWidth={1.5} className="shrink-0" />
-          <span className="truncate text-text-muted">
+          <span className="min-w-0 truncate text-text-muted">
             Search paths, problems, notes, roadmaps, communities...
           </span>
           <kbd className="ml-auto text-2xs font-mono px-1.5 py-0.5 rounded bg-background border border-border shrink-0">
@@ -171,7 +161,7 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
         </button>
       </div>
 
-      <div className="flex-1" />
+      <div className="flex-1 md:flex-none lg:flex-1" />
 
       {/* Live Active Pomodoro Timer Pill */}
       {(isRunning || timeLeft < 1500) && (
@@ -211,7 +201,7 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
       )}
 
       {/* Right actions */}
-      <div className="flex items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         {/* Search — mobile */}
         <button
           onClick={onSearchClick}

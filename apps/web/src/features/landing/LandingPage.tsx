@@ -1,8 +1,8 @@
-﻿import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { ArrowDown, ArrowUpRight, Menu, Minus, Plus, X } from 'lucide-react';
-import { GyanixLogoMark } from '@/assets/Logo.tsx';
+import { BrandLogo } from '@/components/ui/BrandLogo.tsx';
 import { LaptopPreview, ProductPreview, type PreviewView } from '@/components/ui/LaptopPreview.tsx';
 import { useAuthStore } from '@/stores/authStore.ts';
 import './landing.css';
@@ -71,19 +71,6 @@ const faqs = [
   },
 ];
 
-function Brand({ home = false }: { home?: boolean }) {
-  return (
-    <a
-      className="landing-brand"
-      href="#top"
-      aria-label={home ? 'Gyanix home' : 'Gyanix, back to top'}
-    >
-      <GyanixLogoMark size={34} monochrome aria-hidden="true" />
-      <span>Gyanix</span>
-    </a>
-  );
-}
-
 export function LandingPage() {
   const session = useAuthStore((state) => state.session);
   const primaryPath = session ? '/dashboard' : '/register';
@@ -149,7 +136,13 @@ export function LandingPage() {
       <div className="landing-top-sentinel" aria-hidden="true" />
       <header className="landing-header" data-scrolled={scrolled}>
         <div className="landing-nav-shell">
-          <Brand home />
+          <BrandLogo
+            className="landing-brand"
+            destination="home"
+            surface="dark"
+            size={34}
+            onNavigate={() => setMenuOpen(false)}
+          />
           <nav
             className="landing-nav"
             id="landing-navigation"
@@ -399,7 +392,7 @@ export function LandingPage() {
         <div className="landing-container">
           <div className="footer-main">
             <div>
-              <Brand />
+              <BrandLogo className="landing-brand" destination="home" surface="dark" size={34} />
               <p>A learning workspace for lectures, coding practice, and studying together.</p>
             </div>
             <nav aria-label="Footer">

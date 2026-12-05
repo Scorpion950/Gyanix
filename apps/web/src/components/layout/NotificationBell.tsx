@@ -1,3 +1,5 @@
+import { apiRequest } from '@/lib/api.ts';
+import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { supabase } from '@/lib/supabase.ts';
 import { useState, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -23,9 +25,6 @@ export function NotificationBell() {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const apiUrl = import.meta.env['VITE_API_URL'] || '/api';
-  const token = session?.access_token;
-
   const userId = session?.user.id;
   useEffect(() => {
     if (!userId) return;
@@ -40,8 +39,8 @@ export function NotificationBell() {
           filter: `user_id=eq.${userId}`,
         },
         () => {
-          void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
-          void queryClient.invalidateQueries({ queryKey: ['notifications-list'] });
+          void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count', userId] });
+          void queryClient.invalidateQueries({ queryKey: ['notifications-list', userId] });
         },
       )
       .subscribe();
@@ -50,64 +49,33 @@ export function NotificationBell() {
     };
   }, [queryClient, userId]);
 
-  // Unread count
-  const { data: countData } = useQuery({
-    queryKey: ['notifications-unread-count'],
-    queryFn: async () => {
-      if (!token) return 0;
-      const res = await fetch(`${apiUrl}/notifications/unread-count`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = (await res.json()) as { success: boolean; data?: { count: number } };
-      return json.data?.count ?? 0;
-    },
-    enabled: !!token,
-    refetchInterval: 30_000, // gentle polling
+  const count = useQuery({
+    queryKey: ['notifications-unread-count', userId],
+    queryFn: ({ signal }) =>
+      apiRequest<{ count: number }>('/notifications/unread-count', { signal }),
+    enabled: Boolean(userId),
+    refetchInterval: pollWithBackoff(30_000),
+    retry: false,
   });
 
-  // Notifications list
-  const { data: notificationsData, isLoading } = useQuery({
-    queryKey: ['notifications-list'],
-    queryFn: async () => {
-      if (!token) return [];
-      const res = await fetch(`${apiUrl}/notifications?limit=30`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = (await res.json()) as {
-        success: boolean;
-        data?: { notifications: NotificationItem[] };
-      };
-      return json.data?.notifications ?? [];
-    },
-    enabled: isOpen && !!token,
+  const list = useQuery({
+    queryKey: ['notifications-list', userId],
+    queryFn: ({ signal }) =>
+      apiRequest<{ notifications: NotificationItem[] }>('/notifications?limit=30', { signal }),
+    enabled: isOpen && Boolean(userId),
   });
 
-  // Mark all read mutation
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count', userId] });
+    void queryClient.invalidateQueries({ queryKey: ['notifications-list', userId] });
+  };
   const markAllMutation = useMutation({
-    mutationFn: async () => {
-      await fetch(`${apiUrl}/notifications/mark-all-read`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
-      queryClient.invalidateQueries({ queryKey: ['notifications-list'] });
-    },
+    mutationFn: () => apiRequest('/notifications/mark-all-read', { method: 'POST' }),
+    onSuccess: refresh,
   });
-
-  // Mark single read mutation
   const markReadMutation = useMutation({
-    mutationFn: async (id: string) => {
-      await fetch(`${apiUrl}/notifications/${id}/read`, {
-        method: 'PATCH',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
-      queryClient.invalidateQueries({ queryKey: ['notifications-list'] });
-    },
+    mutationFn: (id: string) => apiRequest(`/notifications/${id}/read`, { method: 'PATCH' }),
+    onSuccess: refresh,
   });
 
   // Close on outside click
@@ -123,8 +91,8 @@ export function NotificationBell() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isOpen]);
 
-  const unreadCount = countData || 0;
-  const notifications = notificationsData || [];
+  const unreadCount = count.data?.count ?? 0;
+  const notifications = list.data?.notifications ?? [];
 
   const todayNotifications = notifications.filter((n) => {
     const d = new Date(n.created_at);
@@ -199,7 +167,18 @@ export function NotificationBell() {
 
           {/* List */}
           <div className="max-h-96 overflow-y-auto divide-y divide-border/60">
-            {isLoading ? (
+            {list.error ? (
+              <div className="space-y-2 p-5 text-sm" role="alert">
+                <p>{list.error.message}</p>
+                <button
+                  type="button"
+                  className="font-semibold text-primary"
+                  onClick={() => void list.refetch()}
+                >
+                  Try again
+                </button>
+              </div>
+            ) : list.isLoading ? (
               <div className="p-6 text-center text-xs text-text-muted">Loading notifications…</div>
             ) : notifications.length === 0 ? (
               <div className="p-8 text-center">

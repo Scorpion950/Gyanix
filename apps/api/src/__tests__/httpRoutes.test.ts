@@ -42,6 +42,13 @@ describe('HTTP Endpoints & Security Middleware', () => {
     expect(res.headers.get('x-dns-prefetch-control')).toBe('off');
   });
 
+  it('distinguishes the healthy HTTP server from the offline database', async () => {
+    const response = await fetch(`${baseUrl}/api/ready`);
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toMatchObject({ error: { code: 'DATABASE_UNAVAILABLE' } });
+  });
+
   it('Protected routes reject requests without Authorization Bearer token (401)', async () => {
     const protectedPaths = [
       '/api/notes',

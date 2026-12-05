@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import {
   BookOpen,
   BookMarked,
@@ -20,7 +20,7 @@ import {
   UserRoundPlus,
   X,
 } from 'lucide-react';
-import { GyanixLogoMark } from '@/assets/Logo.tsx';
+import { BrandLogo } from '@/components/ui/BrandLogo.tsx';
 import { useUIStore } from '@/stores/uiStore.ts';
 import { cn } from '@/lib/utils.ts';
 import { useWorkspacePreferences } from '@/features/profile/useWorkspacePreferences.ts';
@@ -92,15 +92,6 @@ function WorkspaceNav({ collapsed = false, label }: { collapsed?: boolean; label
   );
 }
 
-function WorkspaceBrand({ collapsed = false }: { collapsed?: boolean }) {
-  return (
-    <Link to="/dashboard" className="workspace-brand" aria-label="Gyanix overview">
-      <GyanixLogoMark size={32} monochrome aria-hidden="true" />
-      {!collapsed && <span>Gyanix</span>}
-    </Link>
-  );
-}
-
 export function Sidebar() {
   const { sidebarCollapsed, toggleSidebar, mobileMenuOpen, setMobileMenuOpen } = useUIStore();
   const { pathname } = useLocation();
@@ -123,7 +114,7 @@ export function Sidebar() {
           >
             <Dialog.Title className="sr-only">Workspace navigation</Dialog.Title>
             <div className="workspace-sidebar-header justify-between">
-              <WorkspaceBrand />
+              <BrandLogo destination="workspace" onNavigate={() => setMobileMenuOpen(false)} />
               <Dialog.Close
                 className="grid size-11 place-items-center rounded-control hover:bg-surface-subtle"
                 aria-label="Close menu"
@@ -141,7 +132,7 @@ export function Sidebar() {
         aria-label="Workspace sidebar"
       >
         <div className="workspace-sidebar-header">
-          <WorkspaceBrand collapsed={sidebarCollapsed} />
+          <BrandLogo destination="workspace" markOnly={sidebarCollapsed} />
         </div>
         <WorkspaceNav label="Workspace navigation" collapsed={sidebarCollapsed} />
         <div className="border-t border-border p-3">

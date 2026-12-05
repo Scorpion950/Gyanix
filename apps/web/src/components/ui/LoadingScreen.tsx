@@ -1,38 +1,34 @@
-import * as React from "react";
-import { cn } from "@/lib/utils";
-import { GyanixLogoMark } from "@/assets/Logo.tsx";
+import { cn } from '@/lib/utils.ts';
+import { BrandLogo, type BrandLogoProps } from './BrandLogo.tsx';
 
 export interface LoadingScreenProps {
   /** Optional override message */
   message?: string;
   className?: string;
+  destination?: BrandLogoProps['destination'];
 }
 
-const LoadingScreen: React.FC<LoadingScreenProps> = ({
-  message = "Loading…",
+export function LoadingScreen({
+  message = 'Loading…',
   className,
-}) => (
-  <div
-    role="status"
-    aria-live="polite"
-    aria-label={message}
-    className={cn(
-      "fixed inset-0 z-50 flex flex-col items-center justify-center gap-6",
-      "bg-background",
-      className
-    )}
-  >
-    {/* Gyanix signature logomark with glowing pulse */}
-    <div className="motion-safe:animate-pulse">
-      <GyanixLogoMark size={64} />
+  destination = 'home',
+}: LoadingScreenProps) {
+  return (
+    <div
+      className={cn(
+        'fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-background',
+        className,
+      )}
+    >
+      <BrandLogo
+        className="motion-safe:animate-pulse"
+        destination={destination}
+        markOnly
+        size={64}
+      />
+      <p role="status" className="text-sm font-medium tracking-wide text-text-secondary">
+        {message}
+      </p>
     </div>
-
-    <p className="text-sm font-medium text-text-secondary tracking-wide">
-      {message}
-    </p>
-  </div>
-);
-
-LoadingScreen.displayName = "LoadingScreen";
-
-export { LoadingScreen };
+  );
+}

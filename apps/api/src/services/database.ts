@@ -1,21 +1,98 @@
 import { z } from 'zod';
-import { createUserClient } from '../config/supabase.js';
+import type { createUserClient } from '../config/supabase.js';
 import { createError } from '../middleware/errorHandler.js';
 
 type Client = ReturnType<typeof createUserClient>;
-type DbError = { code?: string } | null;
+export type DbError = { code?: string; message?: string };
 
-export function assertDb(error: DbError) {
-  if (!error) return;
-  if (error.code === '23505') throw createError('This record already exists.', 409, 'CONFLICT');
-  if (error.code === '42501')
-    throw createError('You do not have permission for this action.', 403, 'FORBIDDEN');
-  if (error.code === '23503' || error.code === '23514')
-    throw createError('One of the selected records is unavailable.', 409, 'INVALID_REFERENCE');
-  throw createError('Data temporarily unavailable.', 503, 'DATABASE_UNAVAILABLE');
+export function databaseError(error: DbError) {
+  const code =
+    typeof error.code === 'string' && /^[A-Z0-9_]{2,32}$/.test(error.code) ? error.code : 'UNKNOWN';
+  const failure = (message: string, status: number, appCode: string) =>
+    Object.assign(createError(message, status, appCode), { databaseCode: code });
+
+  if (
+    [
+      'PGRST200',
+      'PGRST201',
+      'PGRST202',
+      'PGRST203',
+      'PGRST204',
+      'PGRST205',
+      'PGRST106',
+      '3F000',
+      '42P01',
+      '42703',
+      '42883',
+    ].includes(code)
+  ) {
+    return failure(
+      'The workspace database needs a schema or access update.',
+      500,
+      'DATABASE_SCHEMA_MISMATCH',
+    );
+  }
+  if (code === '42501') {
+    return failure('You do not have permission for this action.', 403, 'FORBIDDEN');
+  }
+  if (code === 'PGRST301' || code === 'PGRST303') {
+    return failure('Your session has expired. Sign in again.', 401, 'INVALID_TOKEN');
+  }
+  if (
+    ['PGRST300', 'PGRST302', '28000', '28P01'].includes(code) ||
+    (code === 'UNKNOWN' && error.message === 'Invalid API key')
+  ) {
+    return failure(
+      'The workspace database credentials need attention.',
+      500,
+      'DATABASE_CONFIGURATION',
+    );
+  }
+  if (code === '23505' || code === '40001' || code === '40P01')
+    return failure(
+      'The record already exists or has changed. Refresh and try again.',
+      409,
+      'CONFLICT',
+    );
+  if (code === '23503' || code === '23514')
+    return failure('One of the selected records is unavailable.', 409, 'INVALID_REFERENCE');
+  if (code.startsWith('22') || ['23502', 'PGRST102', 'PGRST103'].includes(code))
+    return failure(
+      'The database rejected one of the supplied values.',
+      400,
+      'INVALID_DATABASE_INPUT',
+    );
+  if (code === 'PGRST003' || code === 'TRANSPORT_TIMEOUT')
+    return failure('The database request timed out. Try again shortly.', 504, 'DATABASE_TIMEOUT');
+  if (
+    code.startsWith('08') ||
+    [
+      'PGRST000',
+      'PGRST001',
+      'PGRST002',
+      '57P01',
+      '57P02',
+      '57P03',
+      '53300',
+      '503',
+      'TRANSPORT_NETWORK',
+      'OFFLINE_TEST',
+    ].includes(code)
+  ) {
+    return failure(
+      'The database is temporarily unreachable. Try again shortly.',
+      503,
+      'DATABASE_UNAVAILABLE',
+    );
+  }
+  return failure('The database could not complete the request.', 500, 'DATABASE_QUERY_FAILED');
 }
 
-export function visibleRecord<T>(data: T | null, error: DbError, resource: string): T {
+export function assertDb(error: DbError | null) {
+  if (error) throw databaseError(error);
+}
+
+export function visibleRecord<T>(data: T | null, error: DbError | null, resource: string): T {
   assertDb(error);
   if (!data) throw createError(`${resource} not found.`, 404, 'NOT_FOUND');
   return data;

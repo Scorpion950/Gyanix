@@ -23,15 +23,17 @@ Copy `apps/api/.env.example` to `apps/api/.env` and `apps/web/.env.example` to `
 | Scope | Variables |
 | --- | --- |
 | Browser | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL`, `VITE_APP_URL` |
-| API and authentication | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET`, `ALLOWED_ORIGINS`, `APP_URL`, `API_URL`, `PORT` |
+| API and authentication | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `ALLOWED_ORIGINS`, `APP_URL`, `API_URL`, `PORT` |
 | Optional integrations | `GEMINI_API_KEY`, `GEMINI_MODEL`, `YOUTUBE_API_KEY`, `JUDGE0_URL`, `JUDGE0_TOKEN` |
 | Optional email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` |
 
-Set `VITE_API_URL` to your deployed API URL ending in `/api` when the frontend and API run on separate origins. Add the frontend origin to `ALLOWED_ORIGINS`. Keep the Supabase service role, signing secret, Gemini, YouTube, execution, and email credentials in API environment variables.
+Set `VITE_API_URL` to your deployed API URL ending in `/api` when the frontend and API run on separate origins. Add the frontend origin to `ALLOWED_ORIGINS`. Keep the Supabase service role, Gemini, YouTube, execution, and email credentials in API environment variables.
 
 ## Supabase and OAuth
 
-Apply the SQL files under `supabase/migrations/` in numeric order. An existing installation should apply only its pending migrations after reviewing them against staging. The workspace upgrade starts at `012_workspace_integrity.sql`. Migration `024_workspace_followup.sql` completes the upgrade. Use your established migration pipeline or apply the pending files through the Supabase SQL Editor. Keep existing data and migration history.
+For a database error at startup, follow the [Supabase recovery procedure](docs/SUPABASE_RECOVERY.md).
+
+Apply the SQL files under `supabase/migrations/` in numeric order. An existing installation should apply only its pending migrations after reviewing them against staging. The workspace upgrade starts at `012_workspace_integrity.sql`. Migration `025_data_api_access.sql` explicitly grants table access and creates missing application profiles for existing Auth accounts. Use your established migration pipeline or apply the pending files through the Supabase SQL Editor. Keep existing data and migration history.
 
 Check that the `supabase_realtime` publication contains `notifications`, `messages`, `study_rooms`, `room_participants`, `room_messages`, and `room_invitations`. The migrations add these tables when the publication is available. Messages and rooms also refresh from the API if Realtime is disconnected.
 

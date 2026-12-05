@@ -1,3 +1,4 @@
+import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -42,7 +43,8 @@ export function MessagesPage() {
   const list = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => apiRequest<Conversation[]>('/messages/conversations', { signal }),
-    refetchInterval: 15_000,
+    refetchInterval: pollWithBackoff(15_000),
+    retry: false,
   });
   const open = useMutation({
     mutationFn: (person: Person) =>
@@ -209,7 +211,8 @@ function Thread({
         { signal },
       ),
     getNextPageParam: (last) => (last.length === pageSize ? last.at(-1)?.id : undefined),
-    refetchInterval: 15_000,
+    refetchInterval: pollWithBackoff(15_000),
+    retry: false,
   });
   const recent = messages.data?.pages[0]?.[0]?.id;
   useEffect(() => {

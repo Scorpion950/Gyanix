@@ -1,3 +1,4 @@
+import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -31,7 +32,8 @@ export function StudyRoomsListPage() {
   const rooms = useQuery({
     queryKey: ['study-rooms'],
     queryFn: ({ signal }) => apiRequest<Room[]>('/rooms', { signal }),
-    refetchInterval: 20_000,
+    refetchInterval: pollWithBackoff(20_000),
+    retry: false,
   });
   const enter = ({ id }: { id: string }) => navigate(`/rooms/${id}`);
   const join = useMutation({

@@ -1,4 +1,4 @@
-﻿@import '../../styles/public-brand.css';
+@import '../../styles/public-brand.css';
 
 .gyanix-landing {
   --nav-height: 74px;
@@ -79,23 +79,10 @@
 }
 
 .landing-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   justify-self: start;
-  width: fit-content;
-  white-space: nowrap;
-  font-family: var(--brand-heading);
-  font-weight: 800;
-  font-size: 24px;
-  line-height: 1;
-  letter-spacing: -0.075em;
-  color: inherit;
-}
-
-.landing-brand svg {
-  color: var(--brand-amber);
-  flex-shrink: 0;
+  --brand-logo-gap: 5px;
+  --brand-logo-type-size: 24px;
+  --brand-logo-tracking: -0.075em;
 }
 
 .landing-nav,
@@ -912,16 +899,16 @@
 }
 
 @media (max-width: 480px) {
+  .landing-brand {
+    --brand-logo-type-size: 22px;
+  }
+
   .gyanix-landing {
     --brand-gutter: clamp(16px, 5vw, 24px);
   }
 
   .landing-nav-actions {
     gap: 8px;
-  }
-
-  .landing-brand {
-    font-size: 22px;
   }
 
   .hero-copy h1 {

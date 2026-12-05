@@ -79,21 +79,6 @@
   border-bottom: 1px solid hsl(var(--border));
 }
 
-.workspace-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: hsl(var(--text));
-  font-family: var(--font-heading);
-  font-weight: 800;
-  font-size: 23px;
-  letter-spacing: -0.07em;
-}
-
-.workspace-brand svg {
-  color: hsl(var(--primary));
-}
-
 .workspace-nav-label {
   margin: 0 9px 5px;
   color: hsl(var(--text-muted));
@@ -167,8 +152,15 @@
   }
 }
 
+.workspace-mobile-brand {
+  --brand-logo-gap: 8px;
+  --brand-logo-type-size: 14px;
+  --brand-logo-weight: 600;
+  --brand-logo-tracking: normal;
+}
+
 @media (max-width: 430px) {
-  .gyanix-workspace .workspace-mobile-wordmark {
+  .workspace-mobile-brand .brand-logo-wordmark {
     display: none;
   }
   .gyanix-workspace .workspace-timer-active .workspace-theme-action {

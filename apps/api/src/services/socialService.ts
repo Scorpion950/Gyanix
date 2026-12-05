@@ -1,3 +1,4 @@
+import { assertDb } from './database.js';
 import { supabaseAdmin } from '../config/supabase.js';
 import { notificationService } from './notificationService.js';
 import type { SocialRelationshipStatus } from '@gyanix/shared';
@@ -24,9 +25,7 @@ export const socialService = {
       .select('*')
       .or(`and(user_id.eq.${userId},target_user_id.eq.${targetUserId}),and(user_id.eq.${targetUserId},target_user_id.eq.${userId})`);
 
-    if (error) {
-      throw new Error(`Failed to fetch relationship: ${error.message}`);
-    }
+    assertDb(error);
 
     let isFriend = false;
     let isFriendPendingSent = false;
@@ -86,7 +85,7 @@ export const socialService = {
         status: 'friend_pending_sent',
       });
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
 
     // Get sender's profile for the notification
     const { data: sender } = await supabaseAdmin
@@ -162,7 +161,7 @@ export const socialService = {
       .delete()
       .or(`and(user_id.eq.${userId},target_user_id.eq.${targetUserId},status.eq.friend_pending_sent),and(user_id.eq.${targetUserId},target_user_id.eq.${userId},status.eq.friend_pending_sent)`);
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
     return { success: true };
   },
 
@@ -175,7 +174,7 @@ export const socialService = {
       .delete()
       .or(`and(user_id.eq.${userId},target_user_id.eq.${targetUserId},status.eq.friends),and(user_id.eq.${targetUserId},target_user_id.eq.${userId},status.eq.friends)`);
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
     return { success: true };
   },
 
@@ -196,7 +195,7 @@ export const socialService = {
         status: 'following',
       });
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
 
     // Notify target
     const { data: follower } = await supabaseAdmin
@@ -230,7 +229,7 @@ export const socialService = {
       .eq('target_user_id', targetUserId)
       .eq('status', 'following');
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
     return { success: true };
   },
 
@@ -255,7 +254,7 @@ export const socialService = {
         status: 'blocked',
       });
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
     return { success: true };
   },
 
@@ -270,7 +269,7 @@ export const socialService = {
       .eq('target_user_id', targetUserId)
       .eq('status', 'blocked');
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
     return { success: true };
   },
 
@@ -284,7 +283,7 @@ export const socialService = {
       .eq('user_id', userId)
       .eq('status', 'friends');
 
-    if (error) throw new Error(error.message);
+    assertDb(error);
     if (!data || data.length === 0) return [];
 
     const friendIds = data.map((d) => d.target_user_id);
