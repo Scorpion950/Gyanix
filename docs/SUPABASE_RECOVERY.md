@@ -2,7 +2,19 @@
 
 A working Supabase sign-in verifies Auth. Gyanix workspace requests also need PostgREST to see the application tables. `PGRST205` means PostgREST could not find a table in its schema cache. Supabase projects that disable automatic exposure require explicit PostgreSQL grants even when the tables exist. Row Level Security still applies to authenticated requests. [Supabase Data API change](https://supabase.com/changelog/45329-breaking-change-tables-not-exposed-to-data-and-graphql-api-automatically)
 
-## Check the hosted schema
+## Initialize a project without the Gyanix schema
+
+1. Open the existing Gyanix project in Supabase and go to **SQL Editor → New query**. Use the default `postgres` role.
+2. Copy the entire contents of [`supabase/full_schema.sql`](../supabase/full_schema.sql) into the editor and click **Run** once. This file runs migrations `001` through `025` in order inside one transaction. It checks for existing Gyanix objects before making changes, and verifies the tables, RLS, Realtime publication, grants, and account backfill before committing.
+3. Look for **Gyanix database initialized** and the profile and settings counts. If the editor reports an error, copy the error text for diagnosis. The transaction rolls back on error.
+4. Open [`supabase/checks/workspace_schema.sql`](../supabase/checks/workspace_schema.sql) in a new query and run it. All 25 rows should show `present`.
+5. Open [the readiness check](http://localhost:3001/api/ready), then sign in at [Gyanix](http://localhost:5173) using your existing account. If the development servers are stopped, run `npm run dev` from the repository root first. Send the readiness result so the hosted endpoint checks can continue.
+
+The initializer uses the existing Auth users to create missing profiles and settings. It leaves the project URL, credentials, OAuth provider settings, other application tables, and existing Auth rows intact. The [Realtime publication](https://supabase.com/docs/guides/realtime/postgres-changes) includes `messages`, `notifications`, `study_rooms`, `room_participants`, `room_messages`, and `room_invitations`. The project’s Realtime service must also be enabled for live events.
+
+Choose one deployment path. Running the full file installs all 25 migrations. Only run the numbered files independently when you choose the individual-migration path. The `seed.sql` file is optional and grants an admin role, so skip it for normal initialization.
+
+## Repair a partially initialized project
 
 1. In the Supabase dashboard, open the project used by both `apps/api/.env` and `apps/web/.env`. In **SQL Editor**, choose **New query**.
 2. Open [`supabase/checks/workspace_schema.sql`](../supabase/checks/workspace_schema.sql) locally, copy it to the SQL Editor, and click **Run**. The query is read-only. It lists a table, column, function, or grant that identifies each migration.
@@ -10,7 +22,11 @@ A working Supabase sign-in verifies Auth. Gyanix workspace requests also need Po
 4. If the check finds missing migrations, run the corresponding files under [`supabase/migrations/`](../supabase/migrations/) in numeric order, then run `025_data_api_access.sql`. For an Auth-only project with every schema marker missing, start at `001_core_foundation.sql`. For each file, start a new SQL Editor query with `SET search_path TO public, extensions;`, paste the file contents beneath it, click **Run**, and wait for success before moving on. If an older migration reports an existing object, stop at that file and check whether the database was partially migrated. The original migrations are written for a single application.
 5. If the schema and grants are confirmed and PostgREST still reports a stale cache, run `NOTIFY pgrst, 'reload schema';` in the SQL Editor and retry. Keep **Data API** enabled and `public` in the project's exposed schemas. [Supabase schema cache instructions](https://supabase.com/kb/troubleshooting/refresh-postgrest-schema)
 
-If your project uses a migration pipeline, apply the pending files through that same pipeline to preserve its migration history.
+If the initializer reports that Gyanix objects already exist, use the schema check to identify the missing files. Check the existing objects against the migration contents before applying SQL to a partially migrated database.
+
+If you switch to the Supabase CLI after a SQL Editor installation, compare the remote migration history with the verified schema first. Use `supabase migration list --linked`, then mark only the already installed versions as `applied` before running future migrations. [Supabase migration history documentation](https://supabase.com/docs/guides/deployment/database-migrations)
+
+To regenerate the SQL Editor file from the numbered migrations, run `node scripts/build-supabase-schema.mjs`. Add `--check` to verify that the generated file matches the migrations.
 
 ## Confirm locally
 

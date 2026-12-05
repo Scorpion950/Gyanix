@@ -60,6 +60,15 @@ const quotaReasons = new Set([
   'rateLimitExceeded',
   'userRateLimitExceeded',
 ]);
+const configurationReasons = new Set([
+  'API_KEY_INVALID',
+  'API_KEY_SERVICE_BLOCKED',
+  'API_KEY_HTTP_REFERRER_BLOCKED',
+  'API_KEY_IP_ADDRESS_BLOCKED',
+  'SERVICE_DISABLED',
+  'accessNotConfigured',
+  'keyInvalid',
+]);
 const missingVideo = () =>
   createError(
     'This video is private, unavailable, or disallows embedding.',
@@ -83,22 +92,40 @@ async function dataApi<T>(
       'YOUTUBE_NOT_CONFIGURED',
     );
   const url = new URL(`https://www.googleapis.com/youtube/v3/${resource}`);
-  url.search = new URLSearchParams({ ...query, key }).toString();
+  url.search = new URLSearchParams(query).toString();
   let response: Response;
   try {
-    response = await fetch(url, { signal: signal ?? AbortSignal.timeout(6000) });
+    response = await fetch(url, {
+      headers: { 'X-Goog-Api-Key': key },
+      signal: signal ?? AbortSignal.timeout(6000),
+    });
   } catch {
     throw unavailable();
   }
   const body = await response.json().catch(() => null);
   const providerError = z
-    .object({ error: z.object({ errors: z.array(z.object({ reason: z.string() })) }) })
+    .object({
+      error: z.object({
+        errors: z.array(z.object({ reason: z.string() })).default([]),
+        details: z.array(z.object({ reason: z.string().optional() })).default([]),
+      }),
+    })
     .safeParse(body);
+  const reasons = providerError.success
+    ? [...providerError.data.error.errors, ...providerError.data.error.details]
+        .map(({ reason }) => reason)
+        .filter((reason): reason is string => Boolean(reason))
+    : [];
+  if (!response.ok && reasons.some((reason) => configurationReasons.has(reason))) {
+    throw createError(
+      'YouTube rejected the server configuration. An administrator must check the YouTube Data API key and its restrictions.',
+      500,
+      'YOUTUBE_CONFIGURATION',
+    );
+  }
   if (
     response.status === 429 ||
-    (response.status === 403 &&
-      providerError.success &&
-      providerError.data.error.errors.some((error) => quotaReasons.has(error.reason)))
+    (response.status === 403 && reasons.some((reason) => quotaReasons.has(reason)))
   ) {
     throw createError('YouTube quota has been reached. Try again later.', 503, 'YOUTUBE_QUOTA');
   }
@@ -204,11 +231,17 @@ export const youtubeService = {
         isAvailable: true,
       } satisfies YouTubeVideoMetadata;
     }
-    const result = process.env['YOUTUBE_API_KEY']?.trim()
-      ? (await loadVideos([id]))[0]
-      : await lookupOEmbed(id);
-    if (!result) throw missingVideo();
-    return result;
+    if (!process.env['YOUTUBE_API_KEY']?.trim()) return lookupOEmbed(id);
+    try {
+      const [video] = await loadVideos([id]);
+      if (!video) throw missingVideo();
+      return video;
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'YOUTUBE_CONFIGURATION') {
+        return lookupOEmbed(id);
+      }
+      throw error;
+    }
   },
 
   async upsertVideos(videos: YouTubeVideoMetadata[]) {

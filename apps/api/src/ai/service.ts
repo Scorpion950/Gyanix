@@ -62,7 +62,8 @@ export const aiService = {
         maxTokens: 2400,
       });
       return { answer: response.content, model: response.model };
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && 'statusCode' in error) throw error;
       throw createError('The AI provider could not answer right now.', 502, 'AI_RESPONSE_INVALID');
     }
   },

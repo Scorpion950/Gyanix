@@ -65,8 +65,11 @@ export function errorHandler(err: any, req: Request, res: Response, _next: NextF
   const exposed = [
     'AI_UNAVAILABLE',
     'AI_RESPONSE_INVALID',
+    'AI_TIMEOUT',
+    'AI_CONFIGURATION',
     'YOUTUBE_QUOTA',
     'YOUTUBE_NOT_CONFIGURED',
+    'YOUTUBE_CONFIGURATION',
     'YOUTUBE_UNAVAILABLE',
     'DATABASE_UNAVAILABLE',
     'DATABASE_SCHEMA_MISMATCH',

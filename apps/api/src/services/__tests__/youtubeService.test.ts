@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getYouTubePlaylistId, getYouTubeVideoId } from '@gyanix/shared';
-import { parseIsoDuration } from '../youtubeService.js';
+import { parseIsoDuration, youtubeService } from '../youtubeService.js';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 describe('YouTube import parsing', () => {
   it.each([
@@ -22,5 +27,50 @@ describe('YouTube import parsing', () => {
       'PL123456789012',
     );
     expect(parseIsoDuration('PT1H15M2S')).toBe(4502);
+  });
+});
+
+describe('YouTube credential errors', () => {
+  function invalidKey() {
+    return Response.json(
+      { error: { status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } },
+      { status: 400 },
+    );
+  }
+
+  it('keeps single public video previews usable through official oEmbed', async () => {
+    vi.stubEnv('YOUTUBE_API_KEY', 'test-key');
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => invalidKey())
+      .mockResolvedValueOnce(
+        Response.json({
+          title: 'Video preview',
+          author_name: 'Example channel',
+          thumbnail_url: 'https://i.ytimg.com/vi/lZp5fP2_baA/hqdefault.jpg',
+          html: '<iframe src="https://www.youtube.com/embed/lZp5fP2_baA"></iframe>',
+        }),
+      );
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(
+      youtubeService.resolveVideo('https://youtu.be/lZp5fP2_baA'),
+    ).resolves.toMatchObject({ title: 'Video preview', youtubeVideoId: 'lZp5fP2_baA' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const [resource, options] = fetch.mock.calls[0]!;
+    expect(new URL(String(resource)).searchParams.has('key')).toBe(false);
+    expect(new Headers(options?.headers).get('X-Goog-Api-Key')).toBe('test-key');
+  });
+
+  it('reports the invalid Data API key for playlist import', async () => {
+    vi.stubEnv('YOUTUBE_API_KEY', 'test-key');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => invalidKey()),
+    );
+
+    await expect(
+      youtubeService.getPlaylistVideos('https://www.youtube.com/playlist?list=PL123456789012'),
+    ).rejects.toMatchObject({ code: 'YOUTUBE_CONFIGURATION' });
   });
 });

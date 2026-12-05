@@ -33,7 +33,7 @@ Set `VITE_API_URL` to your deployed API URL ending in `/api` when the frontend a
 
 For a database error at startup, follow the [Supabase recovery procedure](docs/SUPABASE_RECOVERY.md).
 
-Apply the SQL files under `supabase/migrations/` in numeric order. An existing installation should apply only its pending migrations after reviewing them against staging. The workspace upgrade starts at `012_workspace_integrity.sql`. Migration `025_data_api_access.sql` explicitly grants table access and creates missing application profiles for existing Auth accounts. Use your established migration pipeline or apply the pending files through the Supabase SQL Editor. Keep existing data and migration history.
+For a Supabase project without any Gyanix tables, run [`supabase/full_schema.sql`](supabase/full_schema.sql) once in SQL Editor. For an existing application schema, apply only its pending files from `supabase/migrations/` in order. Both paths include `025_data_api_access.sql`, which explicitly grants table access and creates missing application profiles for existing Auth accounts. Keep existing data and migration history.
 
 Check that the `supabase_realtime` publication contains `notifications`, `messages`, `study_rooms`, `room_participants`, `room_messages`, and `room_invitations`. The migrations add these tables when the publication is available. Messages and rooms also refresh from the API if Realtime is disconnected.
 
@@ -41,8 +41,8 @@ In Supabase Authentication, set the Site URL to your frontend. Allow the web app
 
 ## External services
 
-- **YouTube Data API v3** provides playlist imports, search, duration, availability, and recommendations. Enable it for the Google Cloud project and restrict the API key to that API. Basic metadata for individual videos can use YouTube oEmbed when the Data API key is absent. Actual playback requires an accessible, embeddable video.
-- **Gemini** uses `GEMINI_API_KEY` and the configured `GEMINI_MODEL`, which defaults to `gemini-3.8-flash`. Choose a model your account supports. Written grading and new generations require a working provider.
+- **YouTube Data API v3** provides playlist imports, search, duration, availability, and recommendations. Enable it for the Google Cloud project and restrict the API key to that API. Basic metadata for individual videos can use YouTube oEmbed when the Data API key is absent or rejected. Actual playback requires an accessible, embeddable video.
+- **Gemini** uses `GEMINI_API_KEY` and the configured `GEMINI_MODEL`, which defaults to `gemini-3.5-flash-lite`. Choose a model your account supports. Written grading and new generations require a working provider.
 - **Code execution** uses a compatible Judge0 CE API with synchronous submissions enabled. Deploy it in an isolated environment with networking disabled for executions and enforce CPU, wall time, memory, process, file, and output limits on the runner itself. Set its HTTPS base URL in `JUDGE0_URL` and its auth token in `JUDGE0_TOKEN` when required. Java, Python, C++, JavaScript, and C use the runner's configured language IDs. Without a runner, the playground still saves snippets. Built-in DSA exercises that include JavaScript tests can run those tests in the browser.
 
 ## Architecture and verification

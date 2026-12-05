@@ -35,7 +35,8 @@ export async function completeJson(instructions: string, input: unknown): Promis
       maxTokens: 10000,
     });
     return JSON.parse(response.content) as unknown;
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && 'statusCode' in error) throw error;
     throw badProvider();
   }
 }

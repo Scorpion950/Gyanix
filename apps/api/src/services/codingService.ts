@@ -344,7 +344,8 @@ export const codingService = {
         content: response.content,
         model: response.model,
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && 'statusCode' in error) throw error;
       throw createError('The coding assistant is temporarily unavailable.', 503, 'AI_UNAVAILABLE');
     }
   },
