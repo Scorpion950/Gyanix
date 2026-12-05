@@ -39,7 +39,7 @@
     /* #0F172A */
     --text-secondary: 226 13% 40%;
     /* #435064 */
-    --text-muted: 226 11% 53%;
+    --text-muted: 226 12% 44%;
     /* #5F6E83 */
 
     /* Primary (blue) */
@@ -53,15 +53,21 @@
     --ai-foreground: 0 0% 100%;
 
     /* Status */
-    --success: 142 76% 36%;
+    --success: 151 73% 27%;
     /* #16A34A */
     --success-foreground: 0 0% 100%;
     --warning: 38 92% 50%;
     /* #D97706 */
     --warning-foreground: 0 0% 100%;
-    --danger: 0 84% 60%;
+    --danger: 0 72% 45%;
     /* #DC2626 */
     --danger-foreground: 0 0% 100%;
+
+    /* Shared accents for showcase panels and status surfaces */
+    --study-panel: color-mix(in hsl, hsl(var(--background)), hsl(var(--primary)) 7%);
+    --study-panel-ai: color-mix(in hsl, hsl(var(--background)), hsl(var(--ai)) 9%);
+    --study-panel-focus: color-mix(in hsl, hsl(var(--background)), hsl(var(--success)) 8%);
+    --study-panel-progress: color-mix(in hsl, hsl(var(--background)), hsl(var(--warning)) 7%);
 
     /* Progress metrics */
     --progress-learning: 221 83% 53%;

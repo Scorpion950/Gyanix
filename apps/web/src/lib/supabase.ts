@@ -1,28 +1,159 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env['VITE_SUPABASE_URL'] as string;
-const supabaseAnonKey = import.meta.env['VITE_SUPABASE_ANON_KEY'] as string;
+const supabaseUrl = (import.meta.env['VITE_SUPABASE_URL'] as string | undefined)?.trim();
+const supabaseAnonKey = (import.meta.env['VITE_SUPABASE_ANON_KEY'] as string | undefined)?.trim();
+
+function projectUrl() {
+  try {
+    const url = new URL(supabaseUrl ?? '');
+    if (url.username || url.password || url.search || url.hash) return null;
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.protocol === 'https:' || (local && url.protocol === 'http:')) {
+      return url.href.replace(/\/+$/, '');
+    }
+  } catch {
+    // A malformed environment value should not prevent the public site loading.
+  }
+  return null;
+}
+
+const authUrl = projectUrl();
 
 // A missing local .env must never crash the public homepage. Auth pages show
 // a useful setup/unavailable state instead of rendering a blank screen.
-export const authConfigured = Boolean(
-  supabaseUrl && supabaseAnonKey &&
-  !supabaseUrl.includes('your-project') &&
+const project =
+  authUrl &&
+  supabaseAnonKey &&
+  !authUrl.includes('your-project') &&
   !supabaseAnonKey.includes('your-supabase')
+    ? { url: authUrl, publicKey: supabaseAnonKey }
+    : null;
+
+export const authConfigured = project !== null;
+
+// Capture URL parameters before Supabase processes the return.
+const initialUrl = typeof window === 'undefined' ? null : new URL(window.location.href);
+const initialHash = new URLSearchParams(initialUrl?.hash.slice(1));
+const isAuthReturn = ['code', 'error', 'error_code', 'access_token'].some(
+  (key) => initialUrl?.searchParams.has(key) || initialHash.has(key),
 );
+export const authReturnPath = isAuthReturn ? initialUrl?.pathname : undefined;
 
 export const supabase = createClient(
-  authConfigured ? supabaseUrl : 'https://unconfigured-gyanix.invalid',
-  authConfigured ? supabaseAnonKey : 'unconfigured-public-anon-key', {
-  auth: {
-    // Store session in localStorage for persistence between page loads
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true,
-    // Use PKCE flow for OAuth (more secure than implicit)
-    flowType: 'pkce',
+  project?.url ?? 'https://unconfigured-gyanix.invalid',
+  project?.publicKey ?? 'unconfigured-public-anon-key',
+  {
+    auth: {
+      // Store session in localStorage for persistence between page loads
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+      // Use PKCE flow for OAuth (more secure than implicit)
+      flowType: 'pkce',
+    },
   },
-});
+);
+
+export const authCallbackPath = '/auth/callback';
+
+export function authCallbackUrl() {
+  return new URL(authCallbackPath, window.location.origin).href;
+}
+
+export type SocialProvider = 'google' | 'github';
+
+export const authConnectionMessage = import.meta.env.DEV
+  ? 'Cannot reach Supabase Auth. Check that VITE_SUPABASE_URL points to an active project and that its hostname resolves.'
+  : 'Cannot reach the sign-in service. Please try again shortly.';
+
+export async function startSocialSignIn(provider: SocialProvider) {
+  if (!project) {
+    return import.meta.env.DEV
+      ? 'Add the Supabase project URL and public key to apps/web/.env, then restart the frontend.'
+      : 'Sign-in is temporarily unavailable.';
+  }
+
+  const name = provider === 'google' ? 'Google' : 'GitHub';
+  try {
+    // signInWithOAuth builds a URL without contacting Supabase. Check the host
+    // first so DNS and provider failures can be shown inside the form.
+    const response = await fetch(`${project.url}/auth/v1/settings`, {
+      headers: { apikey: project.publicKey },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        return import.meta.env.DEV
+          ? 'Supabase rejected the public key. Check that it belongs to the configured project.'
+          : 'Sign-in is temporarily unavailable.';
+      }
+      return authConnectionMessage;
+    }
+
+    const settings = (await response.json()) as {
+      external?: Partial<Record<SocialProvider, boolean>>;
+    };
+    if (settings.external?.[provider] === false) {
+      return `${name} sign-in is disabled for this project. Use email or try another provider.`;
+    }
+
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: authCallbackUrl(), skipBrowserRedirect: true },
+    });
+    if (error || !data.url) return `Could not start ${name} sign-in. Please try again.`;
+    window.location.assign(data.url);
+    return null;
+  } catch {
+    return authConnectionMessage;
+  }
+}
+
+const authReturnKeys = [
+  'code',
+  'sb_flow_id',
+  'error',
+  'error_code',
+  'error_description',
+  'access_token',
+  'refresh_token',
+  'provider_token',
+  'provider_refresh_token',
+  'token_type',
+  'expires_in',
+  'expires_at',
+  'type',
+];
+let authReturnResult: Promise<string | null> | undefined;
+
+export function getAuthReturnError() {
+  return (authReturnResult ??= resolveAuthReturnError());
+}
+
+async function resolveAuthReturnError() {
+  if (!authReturnPath) return null;
+
+  const { error } = await supabase.auth.initialize();
+  const url = new URL(window.location.href);
+  const failure = initialUrl?.searchParams.get('error') ?? initialHash.get('error');
+  const errorCode = initialUrl?.searchParams.get('error_code') ?? initialHash.get('error_code');
+  const missingVerifier = url.searchParams.has('code');
+
+  if (url.pathname === authReturnPath) {
+    for (const key of authReturnKeys) url.searchParams.delete(key);
+    if (['error', 'error_code', 'access_token'].some((key) => initialHash.has(key))) url.hash = '';
+    if (url.href !== window.location.href)
+      window.history.replaceState(window.history.state, '', url);
+  }
+
+  if (error && isAuthNetworkError(error)) return authConnectionMessage;
+  if (errorCode === 'otp_expired') return 'This link has expired. Please request a new one.';
+  if (failure === 'access_denied') return 'Sign-in was canceled or denied by the provider.';
+  if (error || failure || errorCode || missingVerifier) {
+    return 'This link could not be verified. Start again in the same browser you used to request it.';
+  }
+  return null;
+}
 
 /** Detects DNS, offline, or unreachable Supabase host errors returned by supabase-js. */
 export function isAuthNetworkError(error: {

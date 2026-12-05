@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
+import { Link, Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from './stores/authStore.ts';
 import { AppShell } from './components/layout/AppShell.tsx';
 import { AuthLayout } from './components/layout/AuthLayout.tsx';
@@ -10,7 +10,9 @@ import { ForgotPasswordPage } from './features/auth/ForgotPasswordPage.tsx';
 import { ResetPasswordPage } from './features/auth/ResetPasswordPage.tsx';
 import { NotFoundPage } from './routes/NotFoundPage.tsx';
 import { LoadingScreen } from './components/ui/LoadingScreen.tsx';
-import { supabase } from './lib/supabase.ts';
+import { authCallbackPath, authConfigured, authReturnPath, getAuthReturnError, supabase } from './lib/supabase.ts';
+import { queryClient } from './lib/queryClient.ts';
+import { activateWorkspaceTheme } from './stores/themeStore.ts';
 
 const DashboardPage = lazy(() => import('./features/dashboard/DashboardPage.tsx').then((m) => ({ default: m.DashboardPage })));
 const OnboardingPage = lazy(() => import('./features/onboarding/OnboardingPage.tsx').then((m) => ({ default: m.OnboardingPage })));
@@ -37,10 +39,15 @@ const DesignSystemPage = lazy(() => import('./routes/DesignSystemPage.tsx').then
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { session, isLoading } = useAuthStore();
+  const canShowWorkspace = !isLoading && Boolean(session);
+
+  useLayoutEffect(() => {
+    if (canShowWorkspace) return activateWorkspaceTheme();
+  }, [canShowWorkspace]);
 
   if (isLoading) return <LoadingScreen />;
   if (!session) return <Navigate to="/login" replace />;
-  return <>{children}</>;
+  return <Suspense fallback={<LoadingScreen />}>{children}</Suspense>;
 }
 
 function GuestRoute({ children }: { children: React.ReactNode }) {
@@ -52,23 +59,38 @@ function GuestRoute({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const { setSession, setLoading } = useAuthStore();
+  const { setSession, setLoading, setRecoveryUser } = useAuthStore();
+  const [returnError, setReturnError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Initialise auth state from Supabase
     let mounted = true;
-    supabase.auth.getSession()
-      .then(({ data: { session } }) => { if (mounted) setSession(session); })
-      .catch(() => { if (mounted) setSession(null); })
-      .finally(() => { if (mounted) setLoading(false); });
-
-    // Listen for auth state changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const previousUser = useAuthStore.getState().session?.user.id;
+      if (previousUser && previousUser !== session?.user.id) queryClient.clear();
       setSession(session);
+      if (event === 'PASSWORD_RECOVERY' && session && authReturnPath === '/reset-password') {
+        setRecoveryUser(session.user.id);
+      }
     });
 
+    async function initializeAuth() {
+      try {
+        const error = await getAuthReturnError();
+        if (mounted) setReturnError(error);
+        if (authConfigured) {
+          const { data } = await supabase.auth.getSession();
+          if (mounted) setSession(data.session);
+        }
+      } catch {
+        if (mounted && authReturnPath) setReturnError('Could not verify this link. Please request a new one.');
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    }
+    void initializeAuth();
+
     return () => { mounted = false; subscription.unsubscribe(); };
-  }, [setSession, setLoading]);
+  }, [setSession, setLoading, setRecoveryUser]);
 
   return (
     <Suspense fallback={<LoadingScreen />}>
@@ -76,6 +98,7 @@ export default function App() {
       <Route path="/" element={<HomeRoute />} />
       {/* Auth routes */}
       <Route element={<AuthLayout />}>
+        <Route path={authCallbackPath} element={<AuthCallback error={returnError} />} />
         <Route
           path="/login"
           element={
@@ -92,8 +115,11 @@ export default function App() {
             </GuestRoute>
           }
         />
-        <Route path="/forgot-password" element={<GuestRoute><ForgotPasswordPage /></GuestRoute>} />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route
+          path="/reset-password"
+          element={<ResetPasswordPage linkError={authReturnPath === '/reset-password' ? returnError : null} />}
+        />
       </Route>
       <Route path="/signin" element={<Navigate to="/login" replace />} />
       <Route path="/signup" element={<Navigate to="/register" replace />} />
@@ -147,6 +173,19 @@ export default function App() {
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
     </Suspense>
+  );
+}
+
+function AuthCallback({ error }: { error: string | null }) {
+  const { isLoading, session } = useAuthStore();
+  if (isLoading) return <LoadingScreen />;
+  if (!error && session) return <Navigate to="/dashboard" replace />;
+  return (
+    <div className="auth-content">
+      <h1>Couldn’t finish signing in</h1>
+      <p className="auth-error mt-4" role="alert">{error ?? 'This link is invalid or expired.'}</p>
+      <Link className="auth-submit mt-5 inline-flex items-center justify-center" to="/login">Return to sign in</Link>
+    </div>
   );
 }
 

@@ -1,29 +1,57 @@
-import { Sun, Moon } from 'lucide-react';
-import { useThemeStore } from '@/stores/themeStore.ts';
-import { cn } from '@/lib/utils.ts';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { Check, Monitor, Moon, Sun } from 'lucide-react';
+import { useThemeStore, type ThemePreference } from '@/stores/themeStore.ts';
+
+const preferences = {
+  light: { label: 'Light', Icon: Sun },
+  dark: { label: 'Dark', Icon: Moon },
+  system: { label: 'System', Icon: Monitor },
+};
 
 export function ThemeToggle() {
-  const { theme, toggleTheme } = useThemeStore();
-  const isDark = theme === 'dark';
+  const { theme, setTheme } = useThemeStore();
+  const { label, Icon } = preferences[theme];
 
   return (
-    <button
-      type="button"
-      onClick={toggleTheme}
-      className={cn(
-        'flex items-center justify-center w-9 h-9 rounded-control',
-        'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
-        'transition-colors duration-micro focus-visible:outline-none',
-        'focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
-      )}
-      aria-label={isDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
-      title={isDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
-    >
-      {isDark ? (
-        <Sun size={18} strokeWidth={1.8} className="text-amber-400 hover:rotate-45 transition-transform duration-200" />
-      ) : (
-        <Moon size={18} strokeWidth={1.8} className="text-slate-700 hover:-rotate-12 transition-transform duration-200" />
-      )}
-    </button>
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          className="grid size-11 shrink-0 place-items-center rounded-control border border-border bg-surface text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text-default"
+          aria-label={`Appearance: ${label}`}
+          title={`Appearance: ${label}`}
+        >
+          <Icon size={17} aria-hidden="true" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
+          aria-label="Appearance"
+          className="z-[100] min-w-36 rounded-control border border-border bg-surface p-1.5 text-sm text-text-default shadow-lg"
+        >
+          <DropdownMenu.RadioGroup
+            value={theme}
+            onValueChange={(value) => setTheme(value as ThemePreference)}
+          >
+            {Object.entries(preferences).map(([value, option]) => (
+              <DropdownMenu.RadioItem
+                key={value}
+                value={value}
+                className="flex min-h-10 cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 outline-none data-[highlighted]:bg-surface-subtle"
+              >
+                <option.Icon size={16} aria-hidden="true" />
+                {option.label}
+                <DropdownMenu.ItemIndicator className="ml-auto text-primary">
+                  <Check size={15} aria-hidden="true" />
+                </DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }

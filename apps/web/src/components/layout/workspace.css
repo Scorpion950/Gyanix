@@ -1,12 +1,5 @@
 /* Signed-in Gyanix workspace — Taste Skill informed, consistent across routes. */
-.gyanix-workspace { background: #f7f7fb; }
-.dark .gyanix-workspace { background: hsl(var(--background)); }
-.gyanix-workspace #main-content {
-  background: radial-gradient(ellipse 65% 320px at 72% -100px, #eae8ff 0, transparent 100%),
-              radial-gradient(ellipse 50% 260px at 0% 8%, #fceff2 0, transparent 100%),
-              #f7f7fb;
-}
-.dark .gyanix-workspace #main-content { background: hsl(var(--background)); }
+.gyanix-workspace, .gyanix-workspace #main-content { background: hsl(var(--background)); }
 .gyanix-workspace .workspace-content > :first-child { min-width: 0; }
 .gyanix-workspace .workspace-content h1 { letter-spacing: -.047em; line-height: 1.16; }
 .gyanix-workspace .workspace-content h2,
@@ -27,26 +20,22 @@
 .gyanix-workspace .workspace-content .dashboard-welcome {
   position: relative;
   padding: clamp(24px, 3.6vw, 44px);
-  border: 1px solid #ebe3f1;
+  border: 1px solid hsl(var(--border));
   border-radius: 26px;
-  background: radial-gradient(circle at 92% 14%,#fcf7d7 0,transparent 35%),
-              radial-gradient(circle at 80% 100%,#e1edff 0,transparent 37%),
-              linear-gradient(112deg,#f5e8fa 0%,#fbe9e5 54%,#f7f8e9 100%);
-  box-shadow: 0 8px 30px -22px #57516e55;
+  background: var(--study-panel);
   overflow: hidden;
 }
 .gyanix-workspace .workspace-content .dashboard-welcome::after {
   content: ''; position: absolute; width: 270px; height: 270px; right: -70px; top: -170px;
-  border-radius: 50%; border: 1px solid #ffffffad; pointer-events: none;
+  border-radius: 50%; border: 1px solid hsl(var(--primary) / .2); pointer-events: none;
 }
-.dashboard-welcome .dashboard-kicker { display: inline-flex; align-items: center; gap: 7px; background: #ffffffa8; border: 1px solid white; padding: 6px 11px; border-radius: 99px; font-size: 11px; font-weight: 800; color: #685ca5; margin-bottom: 13px; }
-.gyanix-workspace .workspace-content .dashboard-welcome h1 { color: #252537; font-weight: 800; }
-.gyanix-workspace .workspace-content .dashboard-welcome p { color: #656375; }
+.dashboard-welcome .dashboard-kicker { display: inline-flex; align-items: center; gap: 7px; background: hsl(var(--surface)); border: 1px solid hsl(var(--border)); padding: 6px 11px; border-radius: 99px; font-size: 11px; font-weight: 800; color: hsl(var(--primary)); margin-bottom: 13px; }
+.gyanix-workspace .workspace-content .dashboard-welcome h1 { color: hsl(var(--text)); font-weight: 800; }
+.gyanix-workspace .workspace-content .dashboard-welcome p { color: hsl(var(--text-secondary)); }
 .dashboard-welcome .dashboard-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.dashboard-welcome .dashboard-actions button { background: #ffffffc7; border: 1px solid #d4d0e2; color: #2a2945; }
-.dashboard-welcome .dashboard-actions button:last-child { background: #292d44; color: white; border-color: #292d44; }
-.dashboard-welcome .dashboard-actions button:hover { filter: brightness(.96); }
-.dark .dashboard-welcome { filter: brightness(.88); }
+.dashboard-welcome .dashboard-actions button { background: hsl(var(--surface)); border: 1px solid hsl(var(--border)); color: hsl(var(--text)); }
+.dashboard-welcome .dashboard-actions button:last-child { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); border-color: hsl(var(--primary)); }
+.dashboard-welcome .dashboard-actions button:hover { border-color: hsl(var(--primary)); }
 @media (max-width: 639px) {
   .gyanix-workspace #main-content { overscroll-behavior-x: none; }
   .gyanix-workspace .workspace-content { padding-top: 20px; }

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
+import { createError } from '../middleware/errorHandler.js';
 import type { AuthenticatedRequest } from '../middleware/auth.js';
 import type { Request, Response, NextFunction } from 'express';
 
@@ -97,9 +98,9 @@ authRouter.post(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { accessToken } = req as AuthenticatedRequest;
-      const { createUserClient } = await import('../config/supabase.js');
-      const supabase = createUserClient(accessToken);
-      await supabase.auth.signOut();
+      const { supabaseAdmin } = await import('../config/supabase.js');
+      const { error } = await supabaseAdmin.auth.admin.signOut(accessToken, 'local');
+      if (error) throw createError('Could not revoke the session', 502, 'SIGN_OUT_FAILED');
       res.json({ success: true, data: null });
     } catch (err) {
       next(err);

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Loader2, Mail } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Loader2 } from 'lucide-react';
 import { supabase, authConfigured, isAuthNetworkError } from '@/lib/supabase.ts';
 
 export function ForgotPasswordPage() {
@@ -41,8 +41,7 @@ export function ForgotPasswordPage() {
   return (
     <div className="auth-content">
       <Link to="/login" className="mb-7 inline-flex min-h-11 items-center gap-2 text-xs font-medium text-text-secondary hover:text-primary"><ArrowLeft size={16}/> Back to sign in</Link>
-      {sent ? <div role="status" className="space-y-4"><CheckCircle2 size={35} className="text-success"/><h1 className="text-2xl font-bold">Check your inbox</h1><p className="text-sm leading-relaxed text-text-secondary">If an account exists for that email address, you'll receive a password reset link shortly. Check your spam folder too.</p></div> : <>
-        <Mail size={34} className="mb-4 text-primary"/>
+      {sent ? <div role="status" className="space-y-4"><CheckCircle2 size={35} className="text-success"/><h1 className="text-2xl font-bold">Check your inbox</h1><p className="text-sm leading-relaxed text-text-secondary">If an account exists for that email address, you'll receive a password reset link. Open it in this browser.</p></div> : <>
         <h1 className="mb-2 text-2xl font-bold">Forgot your password?</h1>
         <p className="mb-7 text-sm leading-relaxed text-text-secondary">Enter your account email. We'll send you a secure link to choose a new password.</p>
         <form onSubmit={submit} className="space-y-4">

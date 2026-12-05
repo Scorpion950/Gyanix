@@ -4,15 +4,21 @@ import type { Session } from '@supabase/supabase-js';
 interface AuthState {
   session: Session | null;
   isLoading: boolean;
+  recoveryUserId: string | null;
   setSession: (session: Session | null) => void;
   setLoading: (loading: boolean) => void;
-  clearSession: () => void;
+  setRecoveryUser: (userId: string) => void;
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
   session: null,
   isLoading: true,
-  setSession: (session) => set({ session }),
+  recoveryUserId: null,
+  setSession: (session) =>
+    set((state) => ({
+      session,
+      recoveryUserId: session?.user.id === state.recoveryUserId ? state.recoveryUserId : null,
+    })),
   setLoading: (isLoading) => set({ isLoading }),
-  clearSession: () => set({ session: null }),
+  setRecoveryUser: (recoveryUserId) => set({ recoveryUserId }),
 }));

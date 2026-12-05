@@ -1,0 +1,30 @@
+﻿@font-face {
+  font-family: 'Instrument Serif';
+  src: url('../assets/instrument-serif-latin-italic.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+:where(.gyanix-landing, .gyanix-auth) {
+  --brand-cream: #fff8f0;
+  --brand-paper: #faf7f2;
+  --brand-ink: #241a16;
+  --brand-charcoal: #191817;
+  --brand-muted: #6b584e;
+  --brand-rust: #a83a12;
+  --brand-orange: #f56621;
+  --brand-amber: #ffb45b;
+  --brand-line: #e5ded5;
+  --brand-heading: 'Plus Jakarta SansVariable', system-ui, sans-serif;
+  --brand-serif: 'Instrument Serif', Georgia, serif;
+  --brand-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --brand-gutter: clamp(20px, 5vw, 74px);
+  --brand-section: clamp(68px, 8.2vw, 128px);
+  --brand-radius: 12px;
+  --brand-shadow: 0 20px 50px -26px #49230c50, 0 3px 7px #49230c0b;
+  --brand-fast: 180ms;
+  --brand-motion: 540ms;
+  --brand-ease: cubic-bezier(0.2, 0.72, 0.25, 1);
+  color-scheme: light;
+}

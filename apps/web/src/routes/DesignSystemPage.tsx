@@ -1,14 +1,11 @@
-import { useThemeStore } from '@/stores/themeStore.ts';
 import { GyanixLogoMark, GyanixWordmark, GyanixBrand } from '@/assets/Logo.tsx';
 
 /**
  * Design System route — /design-system
- * Shows all tokens and components in both themes.
+ * Shows design tokens, components, and logo variations.
  * Dev-only; optionally admin-only in production.
  */
 export function DesignSystemPage() {
-  const { theme, setTheme } = useThemeStore();
-
   return (
     <div className="min-h-screen bg-background p-8 space-y-12">
       <div className="max-w-page mx-auto">
@@ -16,21 +13,6 @@ export function DesignSystemPage() {
           <div>
             <h1 className="text-3xl font-heading font-bold text-text-default">Design System</h1>
             <p className="text-sm text-text-secondary mt-1">Gyanix — tokens, components and states</p>
-          </div>
-          <div className="flex gap-2">
-            {(['light', 'dark'] as const).map((t) => (
-              <button
-                key={t}
-                onClick={() => setTheme(t)}
-                className={`px-3 h-8 rounded-control text-xs font-medium border transition-colors ${
-                  theme === t
-                    ? 'bg-primary text-primary-foreground border-primary'
-                    : 'bg-surface text-text-secondary border-border hover:bg-surface-subtle'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
           </div>
         </div>
 

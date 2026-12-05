@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -22,9 +22,9 @@ describe('public entrance and auth routes', () => {
   it('renders the public hero at / inside App rather than entering ProtectedRoute or /login', () => {
     const html = renderWithProviders(<App />, '/');
 
-    expect(html).toContain('Your learning workspace');
+    expect(html).toContain('Turn curiosity into');
     expect(html).toContain('landing-laptop');
-    expect(html).toContain('Start your learning space');
+    expect(html).toContain('Explore the platform');
     expect(html).not.toContain('Welcome back.');
     expect(html).not.toContain('Create your space.');
     expect(html).not.toContain('Loading…');
@@ -39,10 +39,7 @@ describe('public entrance and auth routes', () => {
   });
 
   it('renders LoginPage and RegisterPage cleanly inside AuthLayout', () => {
-    const loginHtml = renderWithProviders(
-      <AuthLayout />,
-      '/login',
-    );
+    const loginHtml = renderWithProviders(<AuthLayout />, '/login');
     expect(loginHtml).toContain('Back to home');
 
     const signInHtml = renderWithProviders(<LoginPage />, '/login');
@@ -56,6 +53,6 @@ describe('public entrance and auth routes', () => {
 
   it('HomeRoute renders LandingPage directly', () => {
     const html = renderWithProviders(<HomeRoute />, '/');
-    expect(html).toContain('Your learning workspace');
+    expect(html).toContain('Turn curiosity into');
   });
 });

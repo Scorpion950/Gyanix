@@ -1,69 +1,93 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 
 export type Theme = 'light' | 'dark';
+export type ThemePreference = Theme | 'system';
 
 interface ThemeState {
-  theme: Theme;
-  setTheme: (theme: Theme) => void;
-  toggleTheme: () => void;
+  theme: ThemePreference;
+  resolvedTheme: Theme;
+  setTheme: (theme: ThemePreference) => void;
 }
 
-const STORAGE_KEY = 'gyanix-theme';
+const storageKey = 'gyanix-theme';
+const systemTheme =
+  typeof window === 'undefined' ? undefined : window.matchMedia('(prefers-color-scheme: dark)');
+let workspaceActive = false;
 
-function getInitialTheme(): Theme {
-  if (typeof window === 'undefined') return 'light';
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      if (raw.startsWith('{')) {
-        const parsed = JSON.parse(raw);
-        if (parsed?.state?.theme === 'dark' || parsed?.state?.theme === 'light') {
-          return parsed.state.theme;
-        }
-      } else if (raw === 'dark' || raw === 'light') {
-        return raw;
-      }
+function parsePreference(value: unknown): ThemePreference {
+  if (value === 'light' || value === 'dark') return value;
+  if (typeof value === 'string' && value.startsWith('{')) {
+    try {
+      // Preserve preferences saved by the earlier Zustand store.
+      const legacyTheme: unknown = JSON.parse(value)?.state?.theme;
+      if (legacyTheme === 'light' || legacyTheme === 'dark') return legacyTheme;
+    } catch {
+      return 'system';
     }
-    // New visitors see the warm, light Gyanix design. Keep persisted choices.
-    return 'light';
+  }
+  return 'system';
+}
+
+function resolveTheme(theme: ThemePreference): Theme {
+  return theme === 'system' ? (systemTheme?.matches ? 'dark' : 'light') : theme;
+}
+
+function readSavedTheme(): ThemePreference {
+  try {
+    return parsePreference(localStorage.getItem(storageKey));
   } catch {
-    return 'light';
+    return 'system';
   }
 }
 
-function applyTheme(theme: Theme) {
-  if (typeof document === 'undefined') return;
+function applyTheme(theme: ThemePreference) {
+  const resolvedTheme = workspaceActive ? resolveTheme(theme) : 'light';
   const root = document.documentElement;
-  if (theme === 'dark') {
-    root.classList.add('dark');
-  } else {
-    root.classList.remove('dark');
-  }
-  root.setAttribute('data-theme', theme);
+  root.classList.toggle('dark', resolvedTheme === 'dark');
+  root.dataset.theme = resolvedTheme;
+  root.style.colorScheme = resolvedTheme;
+  useThemeStore.setState({ theme, resolvedTheme });
 }
 
-export const useThemeStore = create<ThemeState>()(
-  persist(
-    (set, get) => ({
-      theme: getInitialTheme(),
-      setTheme: (theme) => {
-        applyTheme(theme);
-        set({ theme });
-      },
-      toggleTheme: () => {
-        const next = get().theme === 'dark' ? 'light' : 'dark';
-        applyTheme(next);
-        set({ theme: next });
-      },
-    }),
-    {
-      name: STORAGE_KEY,
-      onRehydrateStorage: () => (state) => {
-        if (state) {
-          applyTheme(state.theme);
-        }
-      },
-    },
-  ),
-);
+export const useThemeStore = create<ThemeState>()(() => ({
+  theme: readSavedTheme(),
+  resolvedTheme: 'light',
+  setTheme: (theme) => {
+    applyTheme(theme);
+    try {
+      localStorage.setItem(storageKey, theme);
+    } catch {
+      // Storage can be restricted in some browsing contexts.
+    }
+  },
+}));
+
+export function activateWorkspaceTheme() {
+  workspaceActive = true;
+  applyTheme(useThemeStore.getState().theme);
+
+  return () => {
+    workspaceActive = false;
+    applyTheme(useThemeStore.getState().theme);
+  };
+}
+
+export function watchThemePreference() {
+  function onSystemChange() {
+    if (useThemeStore.getState().theme === 'system') applyTheme('system');
+  }
+  function onStorageChange(event: StorageEvent) {
+    if (event.key === storageKey || event.key === null) {
+      applyTheme(parsePreference(event.newValue));
+    }
+  }
+
+  systemTheme?.addEventListener('change', onSystemChange);
+  window.addEventListener('storage', onStorageChange);
+  applyTheme(useThemeStore.getState().theme);
+
+  return () => {
+    systemTheme?.removeEventListener('change', onSystemChange);
+    window.removeEventListener('storage', onStorageChange);
+  };
+}

@@ -11,7 +11,7 @@ import { GyanixLogoMark } from '@/assets/Logo.tsx';
 import { useNavigate, Link } from 'react-router-dom';
 
 export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
-  const { session, clearSession } = useAuthStore();
+  const session = useAuthStore((state) => state.session);
   const { setMobileMenuOpen } = useUIStore();
   const navigate = useNavigate();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -19,11 +19,10 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
 
   async function handleSignOut() {
     try {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: 'local' });
     } catch {
-      // Clear local session even if network signOut fails
+      // Supabase removes the local session before requesting remote revocation.
     }
-    clearSession();
     navigate('/', { replace: true });
   }
 

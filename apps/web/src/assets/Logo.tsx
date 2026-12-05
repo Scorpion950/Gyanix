@@ -1,4 +1,4 @@
-import type { SVGProps } from 'react';
+import { useId, type SVGProps } from 'react';
 
 /**
  * Gyanix Brand Assets — Professional Vector Logo Mark and Wordmark
@@ -23,8 +23,9 @@ export function GyanixLogoMark({
   monochrome = false,
   ...props
 }: LogoProps) {
-  const gradientId = 'gyanix-arc-grad';
-  const sparkGradId = 'gyanix-spark-grad';
+  const id = useId();
+  const gradientId = `${id}-arc`;
+  const sparkGradId = `${id}-spark`;
 
   return (
     <svg

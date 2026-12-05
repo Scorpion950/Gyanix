@@ -140,6 +140,10 @@ The downloadable source ZIP intentionally omits real `.env` files, dependency fo
 
 In production, set `VITE_API_URL` to your deployed HTTPS backend endpoint, and configure `ALLOWED_ORIGINS` to the deployed frontend origin. Authentication, email confirmation, YouTube, and AI operations depend on configured external services.
 
+Both services must use the URL and matching keys from the same active Supabase project. If the project hostname returns `ERR_NAME_NOT_RESOLVED`, check the project status and copy the current Project URL from its Supabase Connect dialog. Update both environments and restart the services.
+
+In Supabase Auth → URL Configuration, set the Site URL to the frontend origin. Add `/auth/callback` for OAuth and email confirmation, and `/reset-password` for recovery, as full URLs on each frontend origin. For example, use `http://localhost:5173/auth/callback` and `http://localhost:5173/reset-password` during local development. Keep any existing `/dashboard` redirect entries until previously issued confirmation links expire. Enable Google and GitHub in Supabase Auth and configure each provider to use the Supabase callback shown in its provider settings, ending in `/auth/v1/callback`.
+
 ### 3. Initialize the Database
 
 Apply the version-controlled SQL migrations to your Supabase project:
