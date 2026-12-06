@@ -1,5 +1,5 @@
 import { rateLimit } from '../middleware/rateLimit.js';
-import { Router, type Request } from 'express';
+import express, { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
   AddLectureSchema,
@@ -295,6 +295,47 @@ learningPathsRouter.patch(
   }),
 );
 learningPathsRouter.post(
+  '/:id/cover',
+  rateLimit(10, 60_000),
+  express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '2mb' }),
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    const pathId = recordId.parse(req.params['id']);
+    const contentType = String(req.headers['content-type'] ?? '')
+      .split(';')[0]
+      ?.trim()
+      .toLowerCase();
+    if (
+      contentType !== 'image/jpeg' &&
+      contentType !== 'image/png' &&
+      contentType !== 'image/webp'
+    ) {
+      throw createError('Upload a JPEG, PNG, or WebP cover image.', 400, 'INVALID_IMAGE_TYPE');
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length < 32 || req.body.length > 2 * 1024 * 1024) {
+      throw createError('Cover image must be smaller than 2 MB.', 400, 'INVALID_IMAGE_SIZE');
+    }
+    const dimensions = inspectImage(req.body, contentType);
+    if (
+      !dimensions ||
+      dimensions.width < 200 ||
+      dimensions.height < 112 ||
+      dimensions.width > 4096 ||
+      dimensions.height > 4096
+    ) {
+      throw createError(
+        'Upload a valid JPEG, PNG, or WebP image between 200×112 and 4096×4096 pixels.',
+        400,
+        'INVALID_IMAGE_DIMENSIONS',
+      );
+    }
+    res.json({
+      success: true,
+      data: await paths.uploadCover(db, userId, pathId, req.body, contentType),
+    });
+  }),
+);
+learningPathsRouter.post(
   '/:id/folders',
   asyncRoute(async (req, res) => {
     const { db, userId } = context(req);
@@ -357,3 +398,63 @@ learningPathsRouter.post(
       .json({ success: true, data: visibleRecord(data, error, 'Learning collection') });
   }),
 );
+
+function inspectImage(
+  buffer: Buffer,
+  mime: 'image/jpeg' | 'image/png' | 'image/webp',
+): { width: number; height: number } | null {
+  if (mime === 'image/png') {
+    if (
+      buffer.length < 24 ||
+      buffer[0] !== 0x89 ||
+      buffer[1] !== 0x50 ||
+      buffer[2] !== 0x4e ||
+      buffer[3] !== 0x47
+    ) {
+      return null;
+    }
+    return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+  }
+  if (mime === 'image/webp') {
+    if (
+      buffer.length < 30 ||
+      buffer.toString('ascii', 0, 4) !== 'RIFF' ||
+      buffer.toString('ascii', 8, 12) !== 'WEBP'
+    ) {
+      return null;
+    }
+    const chunk = buffer.toString('ascii', 12, 16);
+    if (chunk === 'VP8X') {
+      const width = 1 + buffer.readUIntLE(24, 3);
+      const height = 1 + buffer.readUIntLE(27, 3);
+      return { width, height };
+    }
+    if (chunk === 'VP8 ') {
+      return {
+        width: buffer.readUInt16LE(26) & 0x3fff,
+        height: buffer.readUInt16LE(28) & 0x3fff,
+      };
+    }
+    if (chunk === 'VP8L') {
+      const bits = buffer.readUInt32LE(21);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    return null;
+  }
+  if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return null;
+  let offset = 2;
+  while (offset + 4 < buffer.length) {
+    if (buffer[offset] !== 0xff) break;
+    const marker = buffer[offset + 1]!;
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (offset + 4 >= buffer.length) break;
+    const length = buffer.readUInt16BE(offset + 2);
+    if (length < 2) break;
+    if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7)) {
+      if (offset + 9 >= buffer.length) return null;
+      return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
+    }
+    offset += 2 + length;
+  }
+  return null;
+}

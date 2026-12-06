@@ -1,27 +1,52 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Item as ActionMenuItem } from '@radix-ui/react-dropdown-menu';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SocialActionInput, SocialRelationshipStatus } from '@gyanix/shared';
-import { MessageSquare, Search } from 'lucide-react';
+import {
+  Ban,
+  Check,
+  Clock,
+  MessageSquare,
+  MoreHorizontal,
+  Search,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { apiRequest } from '@/lib/api.ts';
 import { supabase } from '@/lib/supabase.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
-import { Card } from '@/components/ui/Card.tsx';
+import { ActionMenu, ActionMenuContent, ActionMenuTrigger } from '@/components/ui/ActionMenu.tsx';
+import { Avatar } from '@/components/ui/Avatar.tsx';
+import { Badge } from '@/components/ui/Badge.tsx';
 import { Button } from '@/components/ui/Button.tsx';
+import { Card } from '@/components/ui/Card.tsx';
 import { Input } from '@/components/ui/Input.tsx';
+import { cn } from '@/lib/utils.ts';
 import { usePeopleSearch, type Person } from './usePeopleSearch.ts';
 
-type Relationship = Person & { relationship: SocialRelationshipStatus };
+type Relationship = Person & {
+  profession?: string | null;
+  relationship: SocialRelationshipStatus;
+};
+type FriendsTab = 'friends' | 'incoming' | 'sent' | 'blocked';
 
 export function FriendsPage() {
   const userId = useAuthStore((state) => state.session?.user.id);
+  const isAuthLoading = useAuthStore((state) => state.isLoading);
   const cache = useQueryClient();
   const [search, setSearch] = useState('');
+  const [tab, setTab] = useState<FriendsTab>('friends');
   const people = usePeopleSearch(search);
+
   const relations = useQuery({
     queryKey: ['relationships', userId],
     queryFn: ({ signal }) => apiRequest<Relationship[]>('/users/relationships', { signal }),
+    enabled: Boolean(userId) && !isAuthLoading,
   });
+
   const update = useMutation({
     mutationFn: ({ username, action }: { username: string; action: SocialActionInput['action'] }) =>
       apiRequest(`/users/${encodeURIComponent(username)}/social`, {
@@ -32,11 +57,12 @@ export function FriendsPage() {
       void cache.invalidateQueries({ queryKey: ['relationships', userId] });
       void cache.invalidateQueries({ queryKey: ['people-search'] });
       void cache.invalidateQueries({ queryKey: ['conversations'] });
+      void cache.invalidateQueries({ queryKey: ['profile'] });
     },
   });
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || isAuthLoading) return;
     const channel = supabase
       .channel(`friends:${userId}`)
       .on(
@@ -55,156 +81,338 @@ export function FriendsPage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [cache, userId]);
+  }, [cache, isAuthLoading, userId]);
 
   const rows = relations.data ?? [];
-  const matches = search.trim().length >= 2 ? (people.data ?? []) : [];
-  const groups = [
-    {
-      title: 'Search results',
-      rows: matches.map((person) => ({
+  const friends = rows.filter(
+    (person) => person.relationship.isFriend && !person.relationship.isBlockedBy,
+  );
+  const incoming = rows.filter(
+    (person) => person.relationship.isFriendPendingReceived && !person.relationship.isBlockedBy,
+  );
+  const sent = rows.filter(
+    (person) => person.relationship.isFriendPendingSent && !person.relationship.isBlockedBy,
+  );
+  const blocked = rows.filter((person) => person.relationship.isBlocked);
+
+  const trimmedSearch = search.trim();
+  const searchActive = trimmedSearch.length >= 2;
+  const searchResults = searchActive
+    ? (people.data ?? []).map((person) => ({
         ...person,
         relationship: rows.find((row) => row.auth_user_id === person.auth_user_id)?.relationship,
-      })),
-      show: search.trim().length >= 2,
-    },
-    {
-      title: 'Incoming requests',
-      rows: rows.filter(
-        (person) => person.relationship.isFriendPendingReceived && !person.relationship.isBlockedBy,
-      ),
-      show: true,
-    },
-    {
-      title: 'Sent requests',
-      rows: rows.filter(
-        (person) => person.relationship.isFriendPendingSent && !person.relationship.isBlockedBy,
-      ),
-      show: true,
-    },
-    {
-      title: 'Your friends',
-      rows: rows.filter(
-        (person) => person.relationship.isFriend && !person.relationship.isBlockedBy,
-      ),
-      show: true,
-    },
-    {
-      title: 'Blocked accounts',
-      rows: rows.filter((person) => person.relationship.isBlocked),
-      show: true,
-    },
+      }))
+    : [];
+
+  const tabs: Array<{ id: FriendsTab; label: string; count: number; rows: Relationship[] }> = [
+    { id: 'friends', label: 'All friends', count: friends.length, rows: friends },
+    { id: 'incoming', label: 'Incoming requests', count: incoming.length, rows: incoming },
+    { id: 'sent', label: 'Sent requests', count: sent.length, rows: sent },
+    { id: 'blocked', label: 'Blocked', count: blocked.length, rows: blocked },
   ];
+
+  const activeTab = tabs.find((entry) => entry.id === tab) ?? tabs[0]!;
+
   return (
     <div className="workspace-page">
       <header className="workspace-page-header">
         <div>
           <h1>Friends</h1>
-          <p>Find learners by username and keep track of requests.</p>
+          <p>Connect with fellow learners, manage requests, and start direct conversations.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+          <Badge variant="secondary">{friends.length} friends</Badge>
+          {incoming.length > 0 && (
+            <Badge variant="default">{incoming.length} pending</Badge>
+          )}
         </div>
       </header>
+
       <div className="relative max-w-md">
-        <Search size={16} className="absolute left-3 top-3 text-text-muted" />
+        <Search size={16} className="pointer-events-none absolute left-3 top-3 text-text-muted" />
         <Input
           type="search"
           className="pl-9"
           aria-label="Find people by username"
-          placeholder="Search usernames"
+          placeholder="Find learners by username (2+ chars)"
           value={search}
           maxLength={30}
           onChange={(event) => setSearch(event.target.value)}
         />
       </div>
+
       {(relations.error || people.error || update.error) && (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-sm text-danger">
           {update.error?.message || relations.error?.message || people.error?.message}
         </p>
       )}
-      {relations.isPending && <p role="status">Loading friends…</p>}
-      <div className="grid items-start gap-4 xl:grid-cols-2">
-        {groups
-          .filter((group) => group.show)
-          .map((group) => (
-            <Card key={group.title} className="min-w-0 space-y-2 p-4">
-              <h2 className="font-bold">{group.title}</h2>
-              <ul className="divide-y divide-border">
-                {group.rows.map((person) => {
-                  const rel = person.relationship;
-                  const actions: { action: SocialActionInput['action']; label: string }[] =
-                    rel?.isBlocked
-                      ? [{ action: 'unblock', label: 'Unblock' }]
-                      : rel?.isFriend
-                        ? [{ action: 'unfriend', label: 'Remove friend' }]
-                        : rel?.isFriendPendingReceived
-                          ? [
-                              { action: 'accept_friend_request', label: 'Accept' },
-                              { action: 'reject_friend_request', label: 'Decline' },
-                            ]
-                          : rel?.isFriendPendingSent
-                            ? [{ action: 'cancel_friend_request', label: 'Cancel request' }]
-                            : [{ action: 'send_friend_request', label: 'Add friend' }];
-                  return (
-                    <li
-                      key={person.username}
-                      className="flex flex-wrap items-center justify-between gap-2 py-2"
-                    >
-                      <Link
-                        className="min-w-0 flex-1 break-words font-semibold hover:text-primary"
-                        to={`/u/${person.username}`}
-                      >
-                        {person.display_name}
-                        <small className="block text-text-muted">@{person.username}</small>
-                      </Link>
-                      <div className="flex flex-wrap gap-1">
-                        {actions.map(({ action, label }) => (
-                          <Button
-                            key={action}
-                            size="sm"
-                            variant="secondary"
-                            disabled={update.isPending}
-                            onClick={() => update.mutate({ username: person.username, action })}
-                          >
-                            {label}
-                          </Button>
-                        ))}
-                        {rel?.isFriend && (
-                          <Button size="sm" variant="ghost" asChild>
-                            <Link
-                              to={`/messages?to=${encodeURIComponent(person.username)}`}
-                              aria-label={`Message ${person.display_name}`}
-                            >
-                              <MessageSquare size={16} />
-                            </Link>
-                          </Button>
-                        )}
-                        {!rel?.isBlocked && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={update.isPending}
-                            onClick={() => {
-                              if (window.confirm(`Block @${person.username}?`))
-                                update.mutate({ username: person.username, action: 'block' });
-                            }}
-                          >
-                            Block
-                          </Button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-              {!group.rows.length && (
-                <p className="text-text-muted">
-                  {group.title === 'Search results' && people.isFetching
-                    ? 'Searching…'
-                    : 'Nothing here yet.'}
-                </p>
-              )}
-            </Card>
-          ))}
+
+      {searchActive && (
+        <Card className="overflow-hidden p-0">
+          <div className="flex items-center justify-between border-b border-border bg-surface-subtle px-4 py-2.5">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+              Search results for &ldquo;{trimmedSearch}&rdquo;
+            </h2>
+            {people.isFetching && (
+              <span role="status" className="text-xs text-text-muted">
+                Searching…
+              </span>
+            )}
+          </div>
+          {searchResults.length > 0 ? (
+            <ul className="divide-y divide-border">
+              {searchResults.map((person) => (
+                <FriendRow
+                  key={person.auth_user_id}
+                  person={person}
+                  pending={update.isPending}
+                  onAction={(action) => update.mutate({ username: person.username, action })}
+                />
+              ))}
+            </ul>
+          ) : !people.isFetching ? (
+            <p className="px-4 py-5 text-sm text-text-muted">
+              No learners found matching &ldquo;{trimmedSearch}&rdquo;.
+            </p>
+          ) : null}
+        </Card>
+      )}
+
+      <div className="space-y-3">
+        <div
+          role="tablist"
+          aria-label="Friend categories"
+          className="flex flex-wrap gap-1 border-b border-border pb-2"
+        >
+          {tabs.map((entry) => {
+            const selected = entry.id === tab;
+            return (
+              <button
+                key={entry.id}
+                role="tab"
+                type="button"
+                aria-selected={selected}
+                onClick={() => setTab(entry.id)}
+                className={cn(
+                  'inline-flex min-h-9 items-center gap-2 rounded-control px-3 py-1.5 text-xs font-medium transition-colors',
+                  selected
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-text-secondary hover:bg-surface-subtle hover:text-text-default',
+                )}
+              >
+                <span>{entry.label}</span>
+                <span
+                  className={cn(
+                    'rounded-full px-1.5 py-0.5 font-mono text-[11px]',
+                    selected ? 'bg-black/15 text-primary-foreground' : 'bg-surface-subtle text-text-muted',
+                  )}
+                >
+                  {entry.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <Card className="overflow-hidden p-0">
+          {relations.isPending ? (
+            <p role="status" className="px-4 py-6 text-sm text-text-muted">
+              Loading friends…
+            </p>
+          ) : activeTab.rows.length === 0 ? (
+            <div className="px-4 py-8 text-center">
+              <p className="text-sm font-medium text-text-default">
+                {tab === 'friends'
+                  ? 'No friends yet'
+                  : tab === 'incoming'
+                    ? 'No incoming friend requests'
+                    : tab === 'sent'
+                      ? 'No pending sent requests'
+                      : 'No blocked accounts'}
+              </p>
+              <p className="mt-1 text-xs text-text-muted">
+                {tab === 'friends'
+                  ? 'Search by username above to connect with other learners.'
+                  : 'New updates appear here automatically.'}
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-border">
+              {activeTab.rows.map((person) => (
+                <FriendRow
+                  key={person.auth_user_id}
+                  person={person}
+                  pending={update.isPending}
+                  onAction={(action) => update.mutate({ username: person.username, action })}
+                />
+              ))}
+            </ul>
+          )}
+        </Card>
       </div>
     </div>
+  );
+}
+
+function FriendRow({
+  person,
+  pending,
+  onAction,
+}: {
+  person: Person & { profession?: string | null; relationship?: SocialRelationshipStatus | undefined };
+  pending: boolean;
+  onAction: (action: SocialActionInput['action']) => void;
+}) {
+  const rel = person.relationship;
+  const statusLabel = rel?.isBlocked
+    ? 'Blocked'
+    : rel?.isFriend
+      ? 'Friend'
+      : rel?.isFriendPendingReceived
+        ? 'Incoming request'
+        : rel?.isFriendPendingSent
+          ? 'Request sent'
+          : null;
+
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-surface-subtle/60">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <Avatar size="md" src={person.avatar_url ?? undefined} alt={person.display_name} />
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={`/u/${encodeURIComponent(person.username)}`}
+              className="truncate text-sm font-semibold text-text-default hover:text-primary"
+            >
+              {person.display_name}
+            </Link>
+            {statusLabel && (
+              <Badge
+                variant={
+                  rel?.isBlocked
+                    ? 'warning'
+                    : rel?.isFriend
+                      ? 'success'
+                      : 'secondary'
+                }
+                className="text-2xs"
+              >
+                {statusLabel}
+              </Badge>
+            )}
+          </div>
+          <p className="truncate text-xs text-text-muted">@{person.username}</p>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1.5">
+        {rel?.isBlocked ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={pending}
+            onClick={() => onAction('unblock')}
+          >
+            Unblock
+          </Button>
+        ) : rel?.isFriendPendingReceived ? (
+          <>
+            <Button
+              size="sm"
+              disabled={pending}
+              onClick={() => onAction('accept_friend_request')}
+            >
+              <Check size={14} />
+              Accept
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={pending}
+              onClick={() => onAction('reject_friend_request')}
+            >
+              <X size={14} />
+              Decline
+            </Button>
+          </>
+        ) : rel?.isFriendPendingSent ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={pending}
+            onClick={() => onAction('cancel_friend_request')}
+          >
+            <Clock size={14} />
+            Cancel request
+          </Button>
+        ) : rel?.isFriend ? (
+          <Button size="sm" variant="secondary" asChild>
+            <Link to={`/messages?to=${encodeURIComponent(person.username)}`}>
+              <MessageSquare size={14} />
+              Message
+            </Link>
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={pending}
+            onClick={() => onAction('send_friend_request')}
+          >
+            <UserPlus size={14} />
+            Add friend
+          </Button>
+        )}
+
+        {!rel?.isBlocked && (
+          <ActionMenu>
+            <ActionMenuTrigger asChild>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-label={`More actions for ${person.display_name}`}
+              >
+                <MoreHorizontal size={16} />
+              </Button>
+            </ActionMenuTrigger>
+            <ActionMenuContent aria-label={`Actions for ${person.display_name}`}>
+              <ActionMenuItem className="dropdown-option" asChild>
+                <Link to={`/u/${encodeURIComponent(person.username)}`}>
+                  <UserCheck size={14} className="shrink-0" />
+                  <span>View profile</span>
+                </Link>
+              </ActionMenuItem>
+              {rel?.isFriend && (
+                <ActionMenuItem
+                  className="dropdown-option"
+                  disabled={pending}
+                  onSelect={() => {
+                    if (window.confirm(`Remove ${person.display_name} from your friends?`)) {
+                      onAction('unfriend');
+                    }
+                  }}
+                >
+                  <UserMinus size={14} className="shrink-0" />
+                  <span>Remove friend</span>
+                </ActionMenuItem>
+              )}
+              <ActionMenuItem
+                className="dropdown-option text-danger"
+                disabled={pending}
+                onSelect={() => {
+                  if (window.confirm(`Block @${person.username}?`)) {
+                    onAction('block');
+                  }
+                }}
+              >
+                <Ban size={14} className="shrink-0" />
+                <span>Block user</span>
+              </ActionMenuItem>
+            </ActionMenuContent>
+          </ActionMenu>
+        )}
+      </div>
+    </li>
   );
 }

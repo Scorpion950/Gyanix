@@ -1,16 +1,18 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { SocialSignIn } from './SocialSignIn.tsx';
 import { LoginSchema, type LoginInput } from '@gyanix/shared';
-import { supabase, authConfigured, isAuthNetworkError } from '@/lib/supabase.ts';
+import { supabase, authConfigured, isAuthNetworkError, safeReturnPath } from '@/lib/supabase.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { cn } from '@/lib/utils.ts';
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const nextPath = safeReturnPath(searchParams.get('next'));
   const setSession = useAuthStore((state) => state.setSession);
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
@@ -56,7 +58,7 @@ export function LoginPage() {
         setLoginError('Sign-in did not return a session. Please try again.');
         return;
       }
-      navigate('/dashboard', { replace: true });
+      navigate(nextPath ?? '/dashboard', { replace: true });
     } catch {
       setLoginError('Cannot connect to the sign-in service. Check your internet connection and try again.');
     }
@@ -76,7 +78,7 @@ export function LoginPage() {
 
       {!authConfigured && <p className="auth-error mb-5" role="status">{import.meta.env.DEV ? 'Supabase is not configured for this local copy. Add your public settings to apps/web/.env before signing in.' : 'Sign in is currently unavailable. Please contact the site owner.'}</p>}
 
-      <SocialSignIn disabled={isSubmitting} />
+      <SocialSignIn disabled={isSubmitting} returnTo={nextPath} />
 
       {/* Email form */}
       <form onSubmit={handleSubmit(handleEmailLogin)} noValidate className="space-y-4">
@@ -164,7 +166,7 @@ export function LoginPage() {
       <p className="auth-switch mt-6 text-center text-xs text-text-muted">
         Don't have an account?{' '}
         <Link
-          to="/register"
+          to={nextPath ? `/register?next=${encodeURIComponent(nextPath)}` : '/register'}
           className="text-primary hover:underline font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
         >
           Create one — it's free

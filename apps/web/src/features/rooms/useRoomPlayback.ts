@@ -33,6 +33,7 @@ export function useRoomPlayback<T extends RoomPlayback>(
   room: T | undefined,
   canControl: boolean,
   watchVisible: boolean,
+  locked = false,
 ) {
   const cache = useQueryClient();
   const player = useRef<ActivePlayer>();
@@ -284,6 +285,7 @@ export function useRoomPlayback<T extends RoomPlayback>(
       position: Math.floor(roomPosition(state)),
       playing: state.is_video_playing,
       canControl,
+      locked,
       toggle(instance: YouTubePlayerHandle) {
         const latest = current();
         if (!latest) return;

@@ -5,14 +5,20 @@ import { startSocialSignIn, type SocialProvider } from '@/lib/supabase.ts';
 
 const providers = { google: 'Google', github: 'GitHub' } as const;
 
-export function SocialSignIn({ disabled = false }: { disabled?: boolean }) {
+export function SocialSignIn({
+  disabled = false,
+  returnTo,
+}: {
+  disabled?: boolean;
+  returnTo?: string | null | undefined;
+}) {
   const [pending, setPending] = useState<SocialProvider | null>(null);
   const [error, setError] = useState('');
 
   async function signIn(provider: SocialProvider) {
     setPending(provider);
     setError('');
-    const failure = await startSocialSignIn(provider);
+    const failure = await startSocialSignIn(provider, returnTo);
     if (failure) {
       setError(failure);
       setPending(null);

@@ -1,6 +1,7 @@
 import { Combobox, Select } from '@/components/ui/ValuePicker.tsx';
 import { apiRequest } from '@/lib/api.ts';
 import { CollectionImporter } from './CollectionImporter.tsx';
+import { CollectionCoverModal } from './CollectionCoverModal.tsx';
 import { LectureOrdering } from './LectureOrdering.tsx';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -71,6 +72,7 @@ export function LearningPathDetailView() {
   const queryClient = useQueryClient();
 
   const [manage, setManage] = useState<'import' | 'order' | null>(null);
+  const [isCoverOpen, setIsCoverOpen] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
 
@@ -101,9 +103,6 @@ export function LearningPathDetailView() {
   const [folderTitle, setFolderTitle] = useState('');
   const [replacementUrl, setReplacementUrl] = useState('');
 
-  const apiUrl = import.meta.env['VITE_API_URL'] || '/api';
-  const token = session?.access_token;
-
   // Fetch full path details
   const {
     data: path,
@@ -111,39 +110,25 @@ export function LearningPathDetailView() {
     error,
   } = useQuery({
     queryKey: ['path-details', pathId],
-    queryFn: async () => {
-      const headers: Record<string, string> = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const res = await fetch(`${apiUrl}/learning-paths/${pathId}`, { headers });
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Path not found');
-      return json.data;
-    },
+    queryFn: ({ signal }) => apiRequest<any>(`/learning-paths/${pathId}`, { signal }),
     enabled: !!pathId,
   });
 
   // Edit Path mutation
   const updatePathMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch(`${apiUrl}/learning-paths/${pathId}`, {
+    mutationFn: () =>
+      apiRequest(`/learning-paths/${pathId}`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({
           title: editTitle.trim(),
           description: editDescription.trim(),
           visibility: editVisibility,
         }),
-      });
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to update course');
-      return json.data;
-    },
+      }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview-paths'] });
       setIsEditPathOpen(false);
       toast.success('Course details updated!');
     },
@@ -152,22 +137,13 @@ export function LearningPathDetailView() {
 
   // Edit folder mutation
   const updateFolderMutation = useMutation({
-    mutationFn: async () => {
-      if (!targetFolder) return;
-      const res = await fetch(`${apiUrl}/learning-paths/folders/${targetFolder.id}`, {
+    mutationFn: () =>
+      apiRequest(`/learning-paths/folders/${targetFolder!.id}`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({ title: editingFolderTitle.trim() }),
-      });
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to rename folder');
-      return json.data;
-    },
+      }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
       setIsEditFolderOpen(false);
       setTargetFolder(null);
       toast.success('Folder renamed');
@@ -177,17 +153,10 @@ export function LearningPathDetailView() {
 
   // Delete folder mutation
   const deleteFolderMutation = useMutation({
-    mutationFn: async (folderId: string) => {
-      const res = await fetch(`${apiUrl}/learning-paths/folders/${folderId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to delete folder');
-      return json.data;
-    },
+    mutationFn: (folderId: string) =>
+      apiRequest(`/learning-paths/folders/${folderId}`, { method: 'DELETE' }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
       toast.success('Folder deleted');
     },
     onError: (err: Error) => toast.error(err.message),
@@ -195,22 +164,13 @@ export function LearningPathDetailView() {
 
   // Edit lecture item custom title mutation
   const updateItemMutation = useMutation({
-    mutationFn: async () => {
-      if (!targetItem) return;
-      const res = await fetch(`${apiUrl}/learning-paths/items/${targetItem.id}`, {
+    mutationFn: () =>
+      apiRequest(`/learning-paths/items/${targetItem!.id}`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({ customTitle: editingItemTitle.trim() }),
-      });
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to update lecture');
-      return json.data;
-    },
+      }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
       setIsEditItemOpen(false);
       setTargetItem(null);
       toast.success('Lecture title updated');
@@ -220,17 +180,12 @@ export function LearningPathDetailView() {
 
   // Delete lecture item mutation
   const deleteItemMutation = useMutation({
-    mutationFn: async (itemId: string) => {
-      const res = await fetch(`${apiUrl}/learning-paths/items/${itemId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to remove lecture');
-      return json.data;
-    },
+    mutationFn: (itemId: string) =>
+      apiRequest(`/learning-paths/items/${itemId}`, { method: 'DELETE' }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview-paths'] });
       toast.success('Lecture removed from course');
     },
     onError: (err: Error) => toast.error(err.message),
@@ -238,29 +193,23 @@ export function LearningPathDetailView() {
 
   // Add lecture mutation
   const addLectureMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch(`${apiUrl}/learning-paths/${pathId}/lectures`, {
+    mutationFn: () =>
+      apiRequest<{ id?: string }>(`/learning-paths/${pathId}/lectures`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({
           youtubeUrl: lectureUrl,
           folderId: lectureFolderId || null,
           customTitle: lectureCustomTitle || undefined,
         }),
-      });
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to add lecture');
-      return json.data;
-    },
+      }),
     onSuccess: (newItem) => {
-      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview-paths'] });
       setIsAddLectureOpen(false);
       setLectureUrl('');
       setLectureCustomTitle('');
-      setSelectedItemId(newItem.id);
+      if (newItem?.id) setSelectedItemId(newItem.id);
       toast.success('Lecture added to course!');
     },
     onError: (err: Error) => toast.error(err.message),
@@ -268,23 +217,13 @@ export function LearningPathDetailView() {
 
   // Add folder mutation
   const addFolderMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch(`${apiUrl}/learning-paths/${pathId}/folders`, {
+    mutationFn: () =>
+      apiRequest(`/learning-paths/${pathId}/folders`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          title: folderTitle,
-        }),
-      });
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to create folder');
-      return json.data;
-    },
+        body: JSON.stringify({ title: folderTitle }),
+      }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
       setIsAddFolderOpen(false);
       setFolderTitle('');
       toast.success('Folder created');
@@ -294,27 +233,15 @@ export function LearningPathDetailView() {
 
   // Replace unavailable video mutation
   const replaceVideoMutation = useMutation({
-    mutationFn: async () => {
-      if (!replaceTargetItemId) return;
-      const res = await fetch(
-        `${apiUrl}/learning-paths/items/${replaceTargetItemId}/replace-video`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            newYoutubeUrl: replacementUrl,
-          }),
-        },
-      );
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to replace video');
-      return json.data;
-    },
+    mutationFn: () =>
+      apiRequest(`/learning-paths/items/${replaceTargetItemId}/replace-video`, {
+        method: 'POST',
+        body: JSON.stringify({ newYoutubeUrl: replacementUrl }),
+      }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+      void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview-paths'] });
       setIsReplaceOpen(false);
       setReplacementUrl('');
       setReplaceTargetItemId(null);
@@ -340,15 +267,8 @@ export function LearningPathDetailView() {
 
   // Fork / duplicate mutation
   const duplicateMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch(`${apiUrl}/learning-paths/${pathId}/duplicate`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to duplicate path');
-      return json.data;
-    },
+    mutationFn: () =>
+      apiRequest<{ id: string }>(`/learning-paths/${pathId}/duplicate`, { method: 'POST' }),
     onSuccess: (newPath) => {
       toast.success('Course duplicated into your personal library!');
       navigate(`/learning/paths/${newPath.id}`);
@@ -394,7 +314,20 @@ export function LearningPathDetailView() {
           <Button size="sm" variant="secondary" onClick={() => setManage('order')}>
             Reorder or move lectures
           </Button>
+          <Button size="sm" variant="secondary" onClick={() => setIsCoverOpen(true)}>
+            Change cover
+          </Button>
         </div>
+      )}
+      {isCoverOpen && pathId && (
+        <CollectionCoverModal
+          pathId={pathId}
+          title={path.title}
+          initialCoverUrl={path.cover_url}
+          initialCoverSource={path.cover_source}
+          items={items}
+          onClose={() => setIsCoverOpen(false)}
+        />
       )}
       <Modal title={manage === "import" ? "Import lectures" : "Reorder lectures"} isOpen={Boolean(manage)} onClose={() => setManage(null)} maxWidth="max-w-xl">
         <div className="max-h-[85dvh] w-full space-y-4 overflow-y-auto rounded-card border border-border bg-surface p-4 sm:p-6">
@@ -411,6 +344,8 @@ export function LearningPathDetailView() {
               targetId={pathId}
               onImported={(result) => {
                 void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
+                void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+                void queryClient.invalidateQueries({ queryKey: ['overview-paths'] });
                 toast.success(
                   `${result.added} imported, ${result.duplicates} duplicates and ${result.skipped} unavailable skipped.`,
                 );

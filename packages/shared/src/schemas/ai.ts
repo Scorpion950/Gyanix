@@ -1,12 +1,5 @@
 import { z } from 'zod';
 
-export const DoubtQuerySchema = z.object({
-  lectureTitle: z.string().min(1),
-  timestampSeconds: z.number().int().min(0).default(0),
-  question: z.string().min(3, 'Question must be at least 3 characters').max(1000),
-  contextSnippet: z.string().max(2000).optional(),
-});
-
 export const roadmapLanguages = {
   en: 'English',
   hi: 'Hindi',
@@ -50,7 +43,6 @@ export const SubmitAssessmentSchema = z.object({
   answers: z.record(z.union([z.number(), z.string()])),
 });
 
-export type DoubtQueryInput = z.infer<typeof DoubtQuerySchema>;
 export type GenerateRoadmapInput = z.input<typeof GenerateRoadmapSchema>;
 export type AssessmentQuestionType = z.infer<typeof AssessmentQuestionTypeSchema>;
 export type AssessmentQuestion = z.infer<typeof AssessmentQuestionSchema>;

@@ -1,36 +1,116 @@
-import { Combobox } from '@/components/ui/ValuePicker.tsx';
+import { Combobox, Select } from '@/components/ui/ValuePicker.tsx';
 import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { replaceEqualDeep, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clipboard, Plus, Send, Users } from 'lucide-react';
-import { getYouTubeVideoId } from '@gyanix/shared';
-import { ApiError, apiRequest } from '@/lib/api.ts';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Clipboard,
+  Globe,
+  Link2,
+  Lock,
+  Plus,
+  Send,
+  Settings,
+  Share2,
+  Trash2,
+  UserMinus,
+  Users,
+  X,
+} from 'lucide-react';
+import { getYouTubeVideoId, type PlaybackControlMode } from '@gyanix/shared';
+import { ApiError, apiRequest, publicOrigin } from '@/lib/api.ts';
 import { supabase } from '@/lib/supabase.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { YouTubePlayer } from '@/components/video/YouTubePlayer.tsx';
+import { Avatar } from '@/components/ui/Avatar.tsx';
+import { Badge } from '@/components/ui/Badge.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
+import { Modal } from '@/components/ui/Modal.tsx';
 import type { Person } from '@/features/profile/usePeopleSearch.ts';
 import { mergeRoomSnapshot, roomPosition, type RoomPlayback } from './playback.ts';
 import { useRoomPlayback } from './useRoomPlayback.ts';
+import { toast } from 'sonner';
 
 type Point = [number, number];
 type Stroke = { points: Point[] };
+type RoomParticipant = {
+  user_id: string;
+  name: string;
+  username?: string | null;
+  avatar_url?: string | null;
+  online?: boolean;
+};
 type Room = RoomPlayback & {
   id: string;
   name: string;
   topic: string;
   description?: string;
+  visibility: 'public' | 'friends' | 'private';
   host_id: string;
   join_code: string;
+  max_participants: number;
   allow_participant_control: boolean;
-  participants: { user_id: string; name: string }[];
+  playback_control_mode?: PlaybackControlMode;
+  participants: RoomParticipant[];
   whiteboard_data?: { strokes?: Stroke[] };
 };
+type RoomPreview = {
+  id: string;
+  name: string;
+  topic: string;
+  description: string | null;
+  visibility: 'public' | 'friends' | 'private';
+  host_name: string | null;
+  max_participants: number;
+  participant_count: number;
+  joined: boolean;
+  invited: boolean;
+  requires_code: boolean;
+  requires_pin: boolean;
+  can_join_directly: boolean;
+  playback_control_mode: PlaybackControlMode;
+};
 type Message = { id: string; sender_id: string; name: string; content: string; created_at: string };
+
+const controlModeDetails: Record<
+  PlaybackControlMode,
+  { label: string; description: string }
+> = {
+  host_only: {
+    label: 'Host only',
+    description: 'Only you can play, pause, seek, or change the video queue.',
+  },
+  everyone: {
+    label: 'Everyone',
+    description: 'All joined room members can control shared playback and the queue.',
+  },
+  locked: {
+    label: 'Locked',
+    description: 'Nobody—including you—can alter shared playback until you unlock it here.',
+  },
+};
+
+const visibilityDetails: Record<Room['visibility'], { label: string; summary: string }> = {
+  public: {
+    label: 'Open room',
+    summary: 'Any signed-in learner with the link can join directly without a friend request.',
+  },
+  friends: {
+    label: 'Friends only',
+    summary: 'Friends of the host and explicitly invited learners can join.',
+  },
+  private: {
+    label: 'Code-protected',
+    summary: 'Learners opening the link must enter the room code (and PIN if set) or be invited.',
+  },
+};
+
 export function StudyRoomWorkspace() {
   const { id } = useParams();
   return id ? <RoomPage id={id} key={id} /> : null;
@@ -38,54 +118,78 @@ export function StudyRoomWorkspace() {
 
 function RoomPage({ id }: { id: string }) {
   const userId = useAuthStore((state) => state.session?.user.id);
+  const isAuthLoading = useAuthStore((state) => state.isLoading);
   const cache = useQueryClient();
   const navigate = useNavigate();
   const [videoInput, setVideoInput] = useState('');
   const [message, setMessage] = useState('');
-  const [invite, setInvite] = useState('');
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState<'watch' | 'board'>('watch');
   const [confirmClose, setConfirmClose] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [removingUser, setRemovingUser] = useState<RoomParticipant | null>(null);
+  const [onlineIds, setOnlineIds] = useState<Set<string>>(() => new Set());
+  const [realtimeSubscribed, setRealtimeSubscribed] = useState(false);
+
   const key = ['study-room', id];
   const chatKey = ['room-chat', id];
   const endpoint = `/rooms/${id}`;
   const query = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => apiRequest<Room>(endpoint, { signal }),
+    enabled: Boolean(userId) && !isAuthLoading,
     structuralSharing: (previous, incoming) =>
       replaceEqualDeep(previous, mergeRoomSnapshot(previous as Room | undefined, incoming as Room)),
-    refetchInterval: pollWithBackoff(5000),
+    refetchInterval: pollWithBackoff(realtimeSubscribed ? 30_000 : 5000),
     retry: false,
   });
   const room = query.data;
+  const accessLost =
+    query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
+
+  const previewQuery = useQuery({
+    queryKey: ['study-room-preview', id],
+    queryFn: ({ signal }) => apiRequest<RoomPreview>(`${endpoint}/preview`, { signal }),
+    enabled: Boolean(userId) && !isAuthLoading && accessLost,
+    retry: false,
+  });
+
   const chat = useQuery({
     queryKey: chatKey,
     queryFn: ({ signal }) => apiRequest<Message[]>(`${endpoint}/chat`, { signal }),
-    enabled: Boolean(room),
-    refetchInterval: pollWithBackoff(12_000),
+    enabled: Boolean(room) && !accessLost,
+    refetchInterval: pollWithBackoff(realtimeSubscribed ? 30_000 : 12_000),
     retry: false,
   });
+
   const host = Boolean(userId && userId === room?.host_id);
-  const canControl = host || !!room?.allow_participant_control;
+  const controlMode: PlaybackControlMode =
+    room?.playback_control_mode ?? (room?.allow_participant_control ? 'everyone' : 'host_only');
+  const locked = controlMode === 'locked';
+  const canControl = !locked && (host || controlMode === 'everyone');
+
   const friends = useQuery({
     queryKey: ['room-eligible-friends'],
-    enabled: host,
+    enabled: host && shareOpen,
     queryFn: ({ signal }) => apiRequest<Person[]>('/users/friends', { signal }),
   });
-  const playback = useRoomPlayback(id, room, canControl, tab === 'watch');
+
+  const playback = useRoomPlayback(id, room, canControl, tab === 'watch', locked);
   const activeVideo = playback.videoId;
   const videoQueue = playback.state?.queue ?? [];
-  const accessLost =
-    query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
-  const roomAvailable = room && !accessLost;
+  const roomAvailable = Boolean(room && !accessLost);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !roomAvailable) return;
+    let mounted = true;
     const refresh = () => {
       void cache.invalidateQueries({ queryKey: ['study-room', id] });
     };
     const channel = supabase
-      .channel(`study-room:${id}`)
+      .channel(`study-room:${id}`, {
+        config: { presence: { key: userId } },
+      })
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'study_rooms', filter: `id=eq.${id}` },
@@ -113,18 +217,47 @@ function RoomPage({ id }: { id: string }) {
       )
       .on(
         'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'room_participants',
+          filter: `room_id=eq.${id}`,
+        },
+        (payload) => {
+          if (payload.old?.['user_id'] === userId) {
+            void cache.resetQueries({ queryKey: ['study-room', id] });
+          } else {
+            refresh();
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'room_messages', filter: `room_id=eq.${id}` },
         () => {
           void cache.invalidateQueries({ queryKey: ['room-chat', id] });
         },
       )
+      .on('presence', { event: 'sync' }, () => {
+        if (!mounted) return;
+        const state = channel.presenceState();
+        setOnlineIds(new Set(Object.keys(state)));
+      })
       .subscribe((status) => {
-        if (status === 'SUBSCRIBED') refresh();
+        if (!mounted) return;
+        const connected = status === 'SUBSCRIBED';
+        setRealtimeSubscribed(connected);
+        if (connected) {
+          void channel.track({ user_id: userId });
+          refresh();
+        }
       });
     return () => {
+      mounted = false;
+      setRealtimeSubscribed(false);
       void supabase.removeChannel(channel);
     };
-  }, [cache, id, userId]);
+  }, [cache, id, roomAvailable, userId]);
 
   const action = useMutation({
     mutationFn: ({ route, values }: { route: string; values?: unknown }) =>
@@ -139,11 +272,21 @@ function RoomPage({ id }: { id: string }) {
         void cache.invalidateQueries({ queryKey: chatKey });
       }
       if (route === 'invite') {
-        setInvite('');
-        setNotice('Invitation sent.');
+        toast.success('Invitation sent.');
       }
     },
   });
+
+  const removeParticipant = useMutation({
+    mutationFn: (memberId: string) =>
+      apiRequest(`${endpoint}/participants/${memberId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      setRemovingUser(null);
+      void cache.invalidateQueries({ queryKey: key });
+      toast.success('Participant removed from room.');
+    },
+  });
+
   function setVideo(idToPlay: string, queue: string[]) {
     playback.publish({
       currentVideoUrl: `https://youtu.be/${idToPlay}`,
@@ -152,6 +295,17 @@ function RoomPage({ id }: { id: string }) {
       queue,
     });
   }
+
+  function updateQueue(nextQueue: string[]) {
+    const shared = playback.state;
+    if (!shared) return;
+    playback.publish({
+      queue: nextQueue,
+      timestampSeconds: roomPosition(shared),
+      isPlaying: shared.is_video_playing,
+    });
+  }
+
   function submitVideo(addToQueue: boolean) {
     const videoId = getYouTubeVideoId(videoInput);
     const shared = playback.state;
@@ -165,18 +319,35 @@ function RoomPage({ id }: { id: string }) {
         setNotice('That lecture is already in the room queue.');
         return;
       }
-      playback.publish({
-        queue: [...videoQueue, videoId],
-        timestampSeconds: roomPosition(shared),
-        isPlaying: shared.is_video_playing,
-      });
-    } else
+      updateQueue([...videoQueue, videoId]);
+    } else {
       setVideo(
         videoId,
         videoQueue.filter((video) => video !== videoId),
       );
+    }
     setVideoInput('');
   }
+
+  if (accessLost) {
+    return (
+      <RoomJoinGate
+        roomId={id}
+        preview={previewQuery.data}
+        loading={previewQuery.isPending}
+        error={previewQuery.error}
+        onJoined={() => {
+          void cache.removeQueries({ queryKey: key });
+          void cache.invalidateQueries({ queryKey: ['study-rooms'] });
+          void query.refetch();
+        }}
+      />
+    );
+  }
+
+  const uniqueParticipants = [
+    ...new Map((room?.participants ?? []).map((person) => [person.user_id, person])).values(),
+  ];
 
   return (
     <div className="workspace-page">
@@ -185,7 +356,20 @@ function RoomPage({ id }: { id: string }) {
           <Link className="text-primary" to="/rooms">
             Study Rooms
           </Link>
-          <h1 className="mt-2 break-words">{room?.name ?? 'Study room'}</h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <h1 className="break-words">{room?.name ?? 'Study room'}</h1>
+            {room && (
+              <Badge variant="secondary" className="text-2xs">
+                {visibilityDetails[room.visibility]?.label ?? room.visibility}
+              </Badge>
+            )}
+            {room && locked && (
+              <Badge variant="warning" className="text-2xs">
+                <Lock size={11} className="mr-1" />
+                Playback locked
+              </Badge>
+            )}
+          </div>
           {room && (
             <p>
               {room.topic}
@@ -193,8 +377,18 @@ function RoomPage({ id }: { id: string }) {
             </p>
           )}
         </div>
-        {roomAvailable && (
+        {roomAvailable && room && (
           <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => setShareOpen(true)}>
+              <Share2 size={16} />
+              Share / Invite
+            </Button>
+            {host && (
+              <Button variant="secondary" onClick={() => setSettingsOpen(true)}>
+                <Settings size={16} />
+                Room settings
+              </Button>
+            )}
             <Button variant="secondary" asChild>
               <Link to="/rooms">Back to rooms</Link>
             </Button>
@@ -202,16 +396,17 @@ function RoomPage({ id }: { id: string }) {
               variant="secondary"
               disabled={action.isPending}
               onClick={() =>
-                host && room.participants.length <= 1
+                host && uniqueParticipants.length <= 1
                   ? setConfirmClose(true)
                   : action.mutate({ route: 'leave' })
               }
             >
-              {host && room.participants.length <= 1 ? 'Close room' : 'Leave room'}
+              {host && uniqueParticipants.length <= 1 ? 'Close room' : 'Leave room'}
             </Button>
           </div>
         )}
       </header>
+
       {confirmClose && (
         <ConfirmDialog
           title="Close this study room?"
@@ -223,54 +418,82 @@ function RoomPage({ id }: { id: string }) {
           error={action.error?.message}
         />
       )}
+
+      {removingUser && (
+        <ConfirmDialog
+          title={`Remove ${removingUser.name}?`}
+          description="They will lose immediate access to this study room's video, chat, and whiteboard."
+          action="Remove participant"
+          onClose={() => setRemovingUser(null)}
+          onConfirm={() => removeParticipant.mutate(removingUser.user_id)}
+          pending={removeParticipant.isPending}
+          error={removeParticipant.error?.message}
+        />
+      )}
+
+      {room && shareOpen && (
+        <ShareRoomDialog
+          room={room}
+          host={host}
+          friends={friends.data ?? []}
+          friendsLoading={friends.isLoading}
+          friendsError={friends.isError}
+          inviting={action.isPending}
+          onInvite={(recipient) => action.mutate({ route: 'invite', values: { recipient } })}
+          onClose={() => setShareOpen(false)}
+        />
+      )}
+
+      {room && host && settingsOpen && (
+        <RoomSettingsDialog
+          room={room}
+          participantCount={uniqueParticipants.length}
+          onUpdated={(updated) => {
+            cache.setQueryData<Room>(key, updated);
+            setSettingsOpen(false);
+            toast.success('Room settings updated.');
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
       {query.isPending && <p role="status">Connecting to the study room…</p>}
-      {query.error && (
+      {query.error && !accessLost && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
           <span>{query.error.message}</span>
-          {accessLost ? (
-            <Link to="/rooms" className="font-semibold underline">
-              Find or join a room
-            </Link>
-          ) : (
-            <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
-              Retry room sync
-            </Button>
-          )}
+          <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
+            Retry room sync
+          </Button>
         </div>
       )}
+
       {room && roomAvailable && (
-        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(250px,1fr)]">
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(270px,1fr)]">
           <div className="min-w-0 space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant={tab === 'watch' ? 'default' : 'secondary'}
-                aria-pressed={tab === 'watch'}
-                onClick={() => setTab('watch')}
-              >
-                Watch together
-              </Button>
-              <Button
-                type="button"
-                variant={tab === 'board' ? 'default' : 'secondary'}
-                aria-pressed={tab === 'board'}
-                onClick={() => setTab('board')}
-              >
-                Whiteboard
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  void navigator.clipboard
-                    .writeText(room.join_code)
-                    .then(() => setNotice('Room code copied.'))
-                    .catch(() => setNotice(`Room code: ${room.join_code}`));
-                }}
-              >
-                <Clipboard size={16} />
-                Copy room code
-              </Button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant={tab === 'watch' ? 'default' : 'secondary'}
+                  aria-pressed={tab === 'watch'}
+                  onClick={() => setTab('watch')}
+                >
+                  Watch together
+                </Button>
+                <Button
+                  type="button"
+                  variant={tab === 'board' ? 'default' : 'secondary'}
+                  aria-pressed={tab === 'board'}
+                  onClick={() => setTab('board')}
+                >
+                  Whiteboard
+                </Button>
+              </div>
+              <span className="text-xs text-text-muted">
+                Playback control: <strong>{controlModeDetails[controlMode].label}</strong>
+              </span>
             </div>
+
             <div hidden={tab !== 'watch'} className="space-y-4">
               {activeVideo ? (
                 <YouTubePlayer
@@ -288,10 +511,13 @@ function RoomPage({ id }: { id: string }) {
               ) : (
                 <Card className="p-6 text-text-muted">
                   {canControl
-                    ? 'Choose a YouTube video to start watching together.'
-                    : 'Waiting for the host to choose a video.'}
+                    ? 'Choose a YouTube video below to start watching together.'
+                    : locked
+                      ? 'Playback is currently locked by the host.'
+                      : 'Waiting for the host to choose a video.'}
                 </Card>
               )}
+
               {canControl && (
                 <Card className="space-y-3 p-4">
                   <form
@@ -301,11 +527,12 @@ function RoomPage({ id }: { id: string }) {
                     }}
                     className="space-y-2"
                   >
-                    <label className="grid gap-1">
+                    <label className="grid gap-1 text-sm font-medium">
                       YouTube video link
                       <Input
                         value={videoInput}
                         onChange={(event) => setVideoInput(event.target.value)}
+                        placeholder="https://www.youtube.com/watch?v=..."
                         maxLength={450}
                         required
                       />
@@ -327,40 +554,85 @@ function RoomPage({ id }: { id: string }) {
                   </form>
                 </Card>
               )}
+
               <Card className="space-y-2 p-4">
-                <h2 className="font-bold">Shared queue</h2>
-                {!videoQueue.length && <p className="text-text-muted">No videos are queued.</p>}
-                <ol className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-bold">Shared queue</h2>
+                  <span className="text-xs text-text-muted">{videoQueue.length} queued</span>
+                </div>
+                {!videoQueue.length && <p className="text-sm text-text-muted">No videos are queued.</p>}
+                <ol className="divide-y divide-border">
                   {videoQueue.map((video, index) => (
-                    <li key={video} className="flex flex-wrap items-center justify-between gap-2">
+                    <li
+                      key={video}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2"
+                    >
                       <a
-                        className="text-primary"
+                        className="text-sm font-medium text-primary hover:underline"
                         href={`https://www.youtube.com/watch?v=${video}`}
                         target="_blank"
                         rel="noreferrer"
                       >
-                        YouTube video {index + 1}
+                        YouTube video {index + 1} ({video})
                       </a>
                       {canControl && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={playback.saving}
-                          onClick={() =>
-                            setVideo(
-                              video,
-                              videoQueue.filter((item) => item !== video),
-                            )
-                          }
-                        >
-                          Select now
-                        </Button>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label="Move video up"
+                            disabled={playback.saving || index === 0}
+                            onClick={() => {
+                              const next = [...videoQueue];
+                              [next[index - 1], next[index]] = [next[index]!, next[index - 1]!];
+                              updateQueue(next);
+                            }}
+                          >
+                            <ArrowUp size={14} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label="Move video down"
+                            disabled={playback.saving || index === videoQueue.length - 1}
+                            onClick={() => {
+                              const next = [...videoQueue];
+                              [next[index], next[index + 1]] = [next[index + 1]!, next[index]!];
+                              updateQueue(next);
+                            }}
+                          >
+                            <ArrowDown size={14} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={playback.saving}
+                            onClick={() =>
+                              setVideo(
+                                video,
+                                videoQueue.filter((item) => item !== video),
+                              )
+                            }
+                          >
+                            Select now
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label="Remove from queue"
+                            disabled={playback.saving}
+                            onClick={() => updateQueue(videoQueue.filter((item) => item !== video))}
+                          >
+                            <Trash2 size={14} />
+                          </Button>
+                        </div>
                       )}
                     </li>
                   ))}
                 </ol>
               </Card>
             </div>
+
             {tab === 'board' && (
               <Whiteboard
                 room={room}
@@ -373,62 +645,87 @@ function RoomPage({ id }: { id: string }) {
                 }
               />
             )}
+
             {(notice || playback.error) && (
               <p role="status" className={playback.error ? 'text-danger' : 'text-text-secondary'}>
                 {playback.error || notice}
               </p>
             )}
           </div>
+
           <div className="min-w-0 space-y-4">
-            <Card className="space-y-2 p-4">
-              <h2 className="flex items-center gap-2 font-bold">
-                <Users size={16} />
-                Participants
-              </h2>
-              <ul>
-                {room.participants.map((person) => (
-                  <li key={person.user_id} className="py-1">
-                    {person.name}
-                    {person.user_id === room.host_id && (
-                      <span className="ml-2 text-text-muted">Host</span>
-                    )}
-                  </li>
-                ))}
+            <Card className="space-y-3 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 font-bold">
+                  <Users size={16} />
+                  Participants
+                </h2>
+                <span className="font-mono text-xs text-text-muted">
+                  {uniqueParticipants.length}/{room.max_participants}
+                </span>
+              </div>
+              <ul className="divide-y divide-border">
+                {uniqueParticipants.map((person) => {
+                  const isHost = person.user_id === room.host_id;
+                  const isConnected = onlineIds.has(person.user_id) || person.online === true;
+                  return (
+                    <li
+                      key={person.user_id}
+                      className="flex items-center justify-between gap-2 py-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <Avatar
+                          size="sm"
+                          src={person.avatar_url ?? undefined}
+                          alt={person.name}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {person.username ? (
+                              <Link
+                                to={`/u/${encodeURIComponent(person.username)}`}
+                                className="truncate text-sm font-medium text-text-default hover:text-primary"
+                              >
+                                {person.name}
+                              </Link>
+                            ) : (
+                              <span className="truncate text-sm font-medium">{person.name}</span>
+                            )}
+                            <Badge variant={isHost ? 'default' : 'secondary'} className="text-2xs">
+                              {isHost ? 'Host' : 'Member'}
+                            </Badge>
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-text-muted">
+                            {person.username && <span>@{person.username}</span>}
+                            <span className="inline-flex items-center gap-1">
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  isConnected ? 'bg-success' : 'bg-border'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              {isConnected ? 'Connected' : 'Away'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      {host && !isHost && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Remove ${person.name}`}
+                          title={`Remove ${person.name}`}
+                          onClick={() => setRemovingUser(person)}
+                        >
+                          <UserMinus size={15} />
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
-              {host && (
-                <form
-                  className="flex flex-wrap items-end gap-2 border-t border-border pt-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (invite && !action.isPending)
-                      action.mutate({ route: 'invite', values: { recipient: invite } });
-                  }}
-                >
-                  <label className="grid min-w-0 flex-1 gap-1">
-                    Invite a friend
-                    <Combobox
-                      value={invite}
-                      onValueChange={setInvite}
-                      searchLabel="Find a friend"
-                      emptyMessage="No friends available"
-                      noMatchesMessage="No matching friends"
-                      loading={friends.isLoading}
-                      loadError={friends.isError}
-                      options={[
-                        { value: '', label: 'Choose a friend' },
-                        ...(friends.data?.map((person) => ({
-                          value: person.auth_user_id,
-                          label: person.display_name,
-                        })) ?? []),
-                      ]}
-                    />
-                  </label>
-                  <Button type="submit" size="sm" disabled={!invite || action.isPending}>
-                    Invite
-                  </Button>
-                </form>
-              )}
             </Card>
+
             <Card className="space-y-3 p-4">
               <h2 className="font-bold">Room chat</h2>
               <ul className="max-h-72 space-y-3 overflow-y-auto">
@@ -448,7 +745,7 @@ function RoomPage({ id }: { id: string }) {
                 ))}
               </ul>
               {chat.isSuccess && !chat.data.length && (
-                <p className="text-text-muted">No messages yet.</p>
+                <p className="text-sm text-text-muted">No messages yet.</p>
               )}
               {(chat.error || action.error) && (
                 <p role="alert" className="text-danger">
@@ -478,6 +775,500 @@ function RoomPage({ id }: { id: string }) {
             </Card>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+function ShareRoomDialog({
+  room,
+  host,
+  friends,
+  friendsLoading,
+  friendsError,
+  inviting,
+  onInvite,
+  onClose,
+}: {
+  room: Room;
+  host: boolean;
+  friends: Person[];
+  friendsLoading: boolean;
+  friendsError: boolean;
+  inviting: boolean;
+  onInvite: (recipient: string) => void;
+  onClose: () => void;
+}) {
+  const [invite, setInvite] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const joinLink = `${publicOrigin()}/rooms/${room.id}`;
+  const access = visibilityDetails[room.visibility];
+
+  async function copy(text: string, which: 'link' | 'code') {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (which === 'link') {
+        setCopiedLink(true);
+        window.setTimeout(() => setCopiedLink(false), 2000);
+      } else {
+        setCopiedCode(true);
+        window.setTimeout(() => setCopiedCode(false), 2000);
+      }
+      toast.success(which === 'link' ? 'Joining link copied.' : 'Room code copied.');
+    } catch {
+      toast.info(which === 'link' ? joinLink : `Room code: ${room.join_code}`);
+    }
+  }
+
+  return (
+    <Modal isOpen title="Share study room" onClose={onClose} maxWidth="max-w-lg">
+      <Card className="space-y-4 border border-border bg-surface p-5 shadow-popover sm:p-6">
+        <header className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-heading font-bold">Share &amp; invite</h2>
+            <p className="mt-0.5 text-xs text-text-secondary">
+              Invite classmates to <strong>{room.name}</strong>.
+            </p>
+          </div>
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
+            <X size={16} />
+          </Button>
+        </header>
+
+        <div className="rounded-control border border-border bg-surface-subtle p-3 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-text-default">
+            {room.visibility === 'public' ? (
+              <Globe size={14} className="text-primary" />
+            ) : room.visibility === 'friends' ? (
+              <Users size={14} className="text-primary" />
+            ) : (
+              <Lock size={14} className="text-primary" />
+            )}
+            <span>Access: {access.label}</span>
+          </div>
+          <p className="mt-1 text-text-secondary">{access.summary}</p>
+        </div>
+
+        <div className="space-y-2">
+          <label className="block text-xs font-medium text-text-secondary">
+            Shareable joining link
+          </label>
+          <div className="flex gap-2">
+            <Input readOnly value={joinLink} aria-label="Joining link" className="font-mono text-xs" />
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void copy(joinLink, 'link')}
+              className="shrink-0"
+            >
+              {copiedLink ? <Check size={15} /> : <Link2 size={15} />}
+              {copiedLink ? 'Copied' : 'Copy link'}
+            </Button>
+          </div>
+        </div>
+
+        {(host || room.visibility !== 'private') && (
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-text-secondary">Room code</label>
+            <div className="flex gap-2">
+              <Input
+                readOnly
+                value={room.join_code}
+                aria-label="Room code"
+                className="font-mono text-xs"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void copy(room.join_code, 'code')}
+                className="shrink-0"
+              >
+                {copiedCode ? <Check size={15} /> : <Clipboard size={15} />}
+                {copiedCode ? 'Copied' : 'Copy code'}
+              </Button>
+            </div>
+            {room.visibility === 'private' && (
+              <p className="text-2xs text-text-muted">
+                Protected room codes are never embedded in the link. Share the code separately.
+              </p>
+            )}
+          </div>
+        )}
+
+        {host && (
+          <form
+            className="space-y-2 border-t border-border pt-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (invite && !inviting) {
+                onInvite(invite);
+                setInvite('');
+              }
+            }}
+          >
+            <label className="grid gap-1 text-xs font-medium text-text-secondary">
+              Invite a friend directly
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Combobox
+                    value={invite}
+                    onValueChange={setInvite}
+                    searchLabel="Find a friend"
+                    emptyMessage="No friends available"
+                    noMatchesMessage="No matching friends"
+                    loading={friendsLoading}
+                    loadError={friendsError}
+                    options={[
+                      { value: '', label: 'Choose a friend' },
+                      ...friends.map((person) => ({
+                        value: person.auth_user_id,
+                        label: person.display_name,
+                      })),
+                    ]}
+                  />
+                </div>
+                <Button type="submit" size="sm" disabled={!invite || inviting}>
+                  Send invite
+                </Button>
+              </div>
+            </label>
+          </form>
+        )}
+      </Card>
+    </Modal>
+  );
+}
+
+function RoomSettingsDialog({
+  room,
+  participantCount,
+  onUpdated,
+  onClose,
+}: {
+  room: Room;
+  participantCount: number;
+  onUpdated: (room: Room) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(room.name);
+  const [topic, setTopic] = useState(room.topic);
+  const [description, setDescription] = useState(room.description ?? '');
+  const [visibility, setVisibility] = useState<Room['visibility']>(room.visibility);
+  const [controlMode, setControlMode] = useState<PlaybackControlMode>(
+    room.playback_control_mode ?? (room.allow_participant_control ? 'everyone' : 'host_only'),
+  );
+  const [capacity, setCapacity] = useState(room.max_participants);
+  const [pin, setPin] = useState('');
+  const [clearPin, setClearPin] = useState(false);
+
+  const save = useMutation({
+    mutationFn: () =>
+      apiRequest<Room>(`/rooms/${room.id}/settings`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: name.trim(),
+          topic: topic.trim(),
+          description: description.trim(),
+          visibility,
+          playbackControlMode: controlMode,
+          ...(visibility === 'private' && pin.trim() ? { pin: pin.trim() } : {}),
+          clearPin,
+          maxParticipants: capacity,
+        }),
+      }),
+    onSuccess: onUpdated,
+  });
+
+  return (
+    <Modal isOpen title="Room settings" onClose={onClose} maxWidth="max-w-lg">
+      <Card className="space-y-4 border border-border bg-surface p-5 shadow-popover sm:p-6">
+        <header className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-heading font-bold">Room settings</h2>
+            <p className="mt-0.5 text-xs text-text-secondary">
+              Changes apply immediately without interrupting playback.
+            </p>
+          </div>
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
+            <X size={16} />
+          </Button>
+        </header>
+
+        <form
+          className="space-y-3 text-xs"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!save.isPending) save.mutate();
+          }}
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 font-medium">
+              Room name
+              <Input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+                minLength={3}
+                maxLength={80}
+              />
+            </label>
+            <label className="grid gap-1 font-medium">
+              Topic / subject
+              <Input
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                required
+                minLength={2}
+                maxLength={100}
+              />
+            </label>
+          </div>
+
+          <label className="grid gap-1 font-medium">
+            Description
+            <textarea
+              className="workspace-textarea min-h-16"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              maxLength={1000}
+            />
+          </label>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 font-medium">
+              Visibility &amp; access
+              <Select
+                value={visibility}
+                onValueChange={(value) => setVisibility(value as Room['visibility'])}
+                options={[
+                  { value: 'public', label: 'Open (Public link)' },
+                  { value: 'friends', label: 'Friends only' },
+                  { value: 'private', label: 'Private (Code-protected)' },
+                ]}
+              />
+            </label>
+            <label className="grid gap-1 font-medium">
+              Capacity (min {Math.max(2, participantCount)})
+              <Input
+                type="number"
+                min={Math.max(2, participantCount)}
+                max={16}
+                value={capacity}
+                onChange={(e) => setCapacity(Number(e.target.value))}
+                required
+              />
+            </label>
+          </div>
+
+          {visibility === 'private' && (
+            <div className="space-y-2 rounded-control border border-border bg-surface-subtle p-3">
+              <label className="grid gap-1 font-medium">
+                New PIN (leave blank to keep existing PIN)
+                <Input
+                  type="password"
+                  value={pin}
+                  maxLength={20}
+                  disabled={clearPin}
+                  onChange={(e) => setPin(e.target.value)}
+                  placeholder="Optional"
+                  autoComplete="new-password"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-text-secondary">
+                <input
+                  type="checkbox"
+                  checked={clearPin}
+                  onChange={(e) => {
+                    setClearPin(e.target.checked);
+                    if (e.target.checked) setPin('');
+                  }}
+                />
+                Remove existing PIN (room code still required)
+              </label>
+            </div>
+          )}
+
+          <fieldset className="space-y-2">
+            <legend className="font-medium">Playback permissions</legend>
+            {(['host_only', 'everyone', 'locked'] as const).map((mode) => {
+              const info = controlModeDetails[mode];
+              const selected = controlMode === mode;
+              return (
+                <label
+                  key={mode}
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-control border p-2.5 transition-colors ${
+                    selected ? 'border-primary bg-primary/5' : 'border-border hover:bg-surface-subtle'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="playbackControlMode"
+                    value={mode}
+                    checked={selected}
+                    onChange={() => setControlMode(mode)}
+                    className="mt-0.5 accent-primary"
+                  />
+                  <span>
+                    <strong className="block text-text-default">{info.label}</strong>
+                    <span className="text-text-secondary">{info.description}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+
+          {save.error && (
+            <p role="alert" className="text-danger">
+              {save.error.message}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="ghost" onClick={onClose} disabled={save.isPending}>
+              Cancel
+            </Button>
+            <Button type="submit" isLoading={save.isPending}>
+              Save settings
+            </Button>
+          </div>
+        </form>
+      </Card>
+    </Modal>
+  );
+}
+
+function RoomJoinGate({
+  roomId,
+  preview,
+  loading,
+  error,
+  onJoined,
+}: {
+  roomId: string;
+  preview: RoomPreview | undefined;
+  loading: boolean;
+  error: Error | null;
+  onJoined: () => void;
+}) {
+  const [roomCode, setRoomCode] = useState('');
+  const [pin, setPin] = useState('');
+  const join = useMutation({
+    mutationFn: () =>
+      apiRequest<{ id: string }>(`/rooms/${roomId}/join`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(roomCode.trim() ? { roomCode: roomCode.trim() } : {}),
+          ...(pin.trim() ? { accessCode: pin.trim() } : {}),
+        }),
+      }),
+    onSuccess: onJoined,
+  });
+
+  return (
+    <div className="workspace-page mx-auto max-w-xl">
+      <Link className="text-primary" to="/rooms">
+        ← Back to Study Rooms
+      </Link>
+      {loading ? (
+        <Card className="p-6 text-text-muted">Checking study room access…</Card>
+      ) : error || !preview ? (
+        <Card className="space-y-3 p-6">
+          <h1 className="text-xl font-heading font-bold">Study room unavailable</h1>
+          <p className="text-text-secondary">
+            This room may have been closed, deleted, or restricted to other members.
+          </p>
+          <Button asChild size="sm">
+            <Link to="/rooms">Browse study rooms</Link>
+          </Button>
+        </Card>
+      ) : (
+        <Card className="space-y-4 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Badge variant="secondary">{visibilityDetails[preview.visibility].label}</Badge>
+            <span className="font-mono text-xs text-text-muted">
+              {preview.participant_count}/{preview.max_participants} participants
+            </span>
+          </div>
+          <div>
+            <h1 className="text-xl font-heading font-bold">{preview.name}</h1>
+            <p className="mt-1 text-sm text-text-secondary">
+              {preview.topic}
+              {preview.host_name ? ` · Hosted by ${preview.host_name}` : ''}
+            </p>
+            {preview.description && (
+              <p className="mt-2 text-sm text-text-secondary">{preview.description}</p>
+            )}
+          </div>
+
+          {preview.requires_code ? (
+            <form
+              className="space-y-3 border-t border-border pt-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!join.isPending) join.mutate();
+              }}
+            >
+              <p className="text-xs text-text-secondary">
+                This is a code-protected study room. Enter the room code shared by the host to join.
+              </p>
+              <label className="grid gap-1 text-xs font-medium">
+                Room code
+                <Input
+                  value={roomCode}
+                  onChange={(e) => setRoomCode(e.target.value)}
+                  required
+                  maxLength={40}
+                  placeholder="Enter room code"
+                />
+              </label>
+              {preview.requires_pin && (
+                <label className="grid gap-1 text-xs font-medium">
+                  Room PIN
+                  <Input
+                    type="password"
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value)}
+                    required
+                    maxLength={20}
+                    placeholder="Enter PIN"
+                  />
+                </label>
+              )}
+              {join.error && (
+                <p role="alert" className="text-sm text-danger">
+                  {join.error.message}
+                </p>
+              )}
+              <Button type="submit" isLoading={join.isPending} disabled={!roomCode.trim()}>
+                Join study room
+              </Button>
+            </form>
+          ) : preview.can_join_directly ? (
+            <div className="space-y-3 border-t border-border pt-4">
+              <p className="text-xs text-text-secondary">
+                {visibilityDetails[preview.visibility].summary}
+              </p>
+              {join.error && (
+                <p role="alert" className="text-sm text-danger">
+                  {join.error.message}
+                </p>
+              )}
+              <Button type="button" isLoading={join.isPending} onClick={() => join.mutate()}>
+                Join study room
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-3 border-t border-border pt-4">
+              <p role="alert" className="text-sm text-text-secondary">
+                Only friends of the host or invited learners can join this study room.
+              </p>
+              <Button asChild variant="secondary" size="sm">
+                <Link to="/rooms">Browse available rooms</Link>
+              </Button>
+            </div>
+          )}
+        </Card>
       )}
     </div>
   );

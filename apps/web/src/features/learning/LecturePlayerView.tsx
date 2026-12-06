@@ -53,7 +53,6 @@ function LecturePage({ itemId }: { itemId: string }) {
   const [seekRequest, setSeekRequest] = useState<{ seconds: number }>();
   const [notePosition, setNotePosition] = useState(0);
   const [note, setNote] = useState('');
-  const [question, setQuestion] = useState('');
   const [syncError, setSyncError] = useState(false);
   const endpoint = `/learning-paths/items/${itemId}`;
   const lecture = useQuery({
@@ -71,17 +70,6 @@ function LecturePage({ itemId }: { itemId: string }) {
   const notes = useQuery({
     queryKey: notesKey,
     queryFn: ({ signal }) => apiRequest<LectureNote[]>(`/notes?pathItemId=${itemId}`, { signal }),
-  });
-  const ask = useMutation({
-    mutationFn: () =>
-      apiRequest<{ answer: string }>('/ai/doubt', {
-        method: 'POST',
-        body: json({
-          lectureTitle: lecture.data?.title,
-          timestampSeconds: positionRef.current,
-          question,
-        }),
-      }),
   });
   const saveNote = useMutation({
     mutationFn: () =>
@@ -381,37 +369,6 @@ function LecturePage({ itemId }: { itemId: string }) {
                   </li>
                 ))}
               </ul>
-            </Card>
-            <Card className="space-y-3 p-4">
-              <h2 className="font-bold">Ask about this lecture</h2>
-              <form
-                className="space-y-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (question.trim().length >= 3) ask.mutate();
-                }}
-              >
-                <textarea
-                  className="workspace-textarea min-h-20 w-full"
-                  aria-label="Question about the lecture"
-                  value={question}
-                  maxLength={1000}
-                  onChange={(event) => setQuestion(event.target.value)}
-                />
-                <Button
-                  type="submit"
-                  isLoading={ask.isPending}
-                  disabled={question.trim().length < 3}
-                >
-                  Ask AI
-                </Button>
-              </form>
-              {ask.error && (
-                <p className="text-danger" role="alert">
-                  {ask.error.message}
-                </p>
-              )}
-              {ask.data && <Markdown text={ask.data.answer} />}
             </Card>
           </div>
           <Card className="min-w-0 space-y-3 p-4">

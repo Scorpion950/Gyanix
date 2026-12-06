@@ -294,6 +294,17 @@ socialFeedRouter.patch(
     res.json({ success: true, data: visibleRecord(data, error, 'Community') });
   }),
 );
+socialFeedRouter.delete(
+  '/communities/:id',
+  write,
+  asyncRoute(async (req, res) => {
+    const { db } = context(req);
+    const id = idFor(req);
+    const { error } = await db.rpc('delete_community', { target: id });
+    assertDb(error);
+    res.json({ success: true, data: { id } });
+  }),
+);
 socialFeedRouter.get(
   '/communities/:id/members',
   asyncRoute(async (req, res) => {

@@ -1,25 +1,25 @@
 import { CollectionImporter } from './CollectionImporter.tsx';
+import { CollectionCoverModal } from './CollectionCoverModal.tsx';
 import { apiRequest } from '@/lib/api.ts';
 import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Item as ActionMenuItem } from '@radix-ui/react-dropdown-menu';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Plus,
-  Play,
   BookOpen,
   Search,
   Globe,
   Lock,
   Users,
-  Compass,
-  ArrowRight,
-  ExternalLink,
-  Loader2,
+  MoreHorizontal,
+  Image as ImageIcon,
+  FolderOpen,
 } from 'lucide-react';
+import { ActionMenu, ActionMenuContent, ActionMenuTrigger } from '@/components/ui/ActionMenu.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
 import { Badge } from '@/components/ui/Badge.tsx';
-import { Input } from '@/components/ui/Input.tsx';
 import { Modal } from '@/components/ui/Modal.tsx';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { cn } from '@/lib/utils.ts';
@@ -32,14 +32,19 @@ interface LearningPathSummary {
   title: string;
   description: string | null;
   cover_url: string | null;
+  cover_source?: 'auto' | 'custom';
   visibility: PathVisibility;
   is_featured: boolean;
+  totalLectures?: number;
+  completedLectures?: number;
+  progressPercent?: number;
   created_at: string;
   updated_at: string;
 }
 
 export function LearningPathsListPage() {
-  const { session } = useAuthStore();
+  const { session, isLoading: isAuthLoading } = useAuthStore();
+  const userId = session?.user.id;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -48,54 +53,45 @@ export function LearningPathsListPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(searchParams.get('import') === 'true');
+  const [coverTarget, setCoverTarget] = useState<LearningPathSummary | null>(null);
 
-  // Form states
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newVisibility, setNewVisibility] = useState<PathVisibility>('private');
-  const apiUrl = import.meta.env['VITE_API_URL'] || '/api';
-  const token = session?.access_token;
 
-  // Query paths
   const {
     data: pathsData,
     isLoading,
     error,
   } = useQuery({
     queryKey: ['learning-paths', activeTab],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const result = await apiRequest<{ paths: LearningPathSummary[] }>(
         `/learning-paths?public=${activeTab === 'explore'}`,
+        { signal },
       );
       return result.paths;
     },
+    enabled: Boolean(userId) && !isAuthLoading,
   });
 
-  // Create path mutation
   const createPathMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch(`${apiUrl}/learning-paths`, {
+    mutationFn: () =>
+      apiRequest<LearningPathSummary>('/learning-paths', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({
-          title: newTitle,
-          description: newDesc,
+          title: newTitle.trim(),
+          description: newDesc.trim() || null,
           visibility: newVisibility,
         }),
-      });
-      const json = (await res.json()) as any;
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to create path');
-      return json.data;
-    },
+      }),
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+      void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview-paths'] });
       setIsCreateOpen(false);
       setNewTitle('');
       setNewDesc('');
-      toast.success('Learning path created!');
+      toast.success('Collection created.');
       navigate(`/learning/paths/${data.id}`);
     },
     onError: (err: Error) => toast.error(err.message),
@@ -109,18 +105,17 @@ export function LearningPathsListPage() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="workspace-page">
       {error && (
         <p role="alert" className="text-danger">
           {error.message}
         </p>
       )}
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <header className="workspace-page-header">
         <div>
-          <h1 className="text-2xl font-heading font-bold text-text-default">My Learning</h1>
-          <p className="text-xs sm:text-sm text-text-secondary mt-1">
-            Curate, organize into nested folders, and master video courses with zero distractions.
+          <h1>My Learning</h1>
+          <p>
+            Curate structured video collections, track progress, and study without distractions.
           </p>
         </div>
 
@@ -134,68 +129,72 @@ export function LearningPathsListPage() {
             leftIcon={<Plus size={16} />}
             onClick={() => setIsCreateOpen(true)}
           >
-            New Path
+            New Collection
           </Button>
         </div>
-      </div>
+      </header>
 
-      {/* Tabs & Search Strip */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-3">
+      <div className="flex flex-col justify-between gap-3 border-b border-border pb-3 sm:flex-row sm:items-center">
         <div className="flex gap-2">
           <button
+            type="button"
             onClick={() => setActiveTab('my')}
             className={cn(
-              'px-3.5 py-1.5 rounded-control text-xs font-medium transition-colors',
+              'rounded-control px-3.5 py-1.5 text-xs font-medium transition-colors',
               activeTab === 'my'
                 ? 'bg-primary text-primary-foreground'
-                : 'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
+                : 'text-text-secondary hover:bg-surface-subtle hover:text-text-default',
             )}
           >
-            My Paths
+            My Collections
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('explore')}
             className={cn(
-              'px-3.5 py-1.5 rounded-control text-xs font-medium transition-colors',
+              'rounded-control px-3.5 py-1.5 text-xs font-medium transition-colors',
               activeTab === 'explore'
                 ? 'bg-primary text-primary-foreground'
-                : 'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
+                : 'text-text-secondary hover:bg-surface-subtle hover:text-text-default',
             )}
           >
-            Explore Public Paths
+            Explore Public Collections
           </button>
         </div>
 
         <div className="relative w-full sm:w-64">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
+          <Search
+            size={14}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted"
+          />
           <input
-            type="text"
-            placeholder="Search paths…"
+            type="search"
+            aria-label="Search collections"
+            placeholder="Search collections…"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-8 pl-8 pr-3 text-xs rounded-full bg-surface border border-border text-text-default focus:ring-2 focus:ring-primary/30 focus:outline-none"
+            className="h-8 w-full rounded-full border border-border bg-surface pl-8 pr-3 text-xs text-text-default focus:outline-none focus:ring-2 focus:ring-primary/30"
           />
         </div>
       </div>
 
-      {/* Grid of Learning Paths */}
       {isLoading ? (
-        <div className="py-16 text-center text-xs text-text-muted">Loading learning paths…</div>
+        <div className="py-12 text-center text-xs text-text-muted">Loading collections…</div>
       ) : filteredPaths.length === 0 ? (
-        <Card className="p-12 text-center border border-border bg-surface">
-          <BookOpen size={32} className="mx-auto text-text-muted/60 mb-2" />
+        <Card className="border border-border bg-surface p-10 text-center">
+          <BookOpen size={30} className="mx-auto mb-2 text-text-muted/60" />
           <h2 className="text-sm font-semibold text-text-default">
-            {activeTab === 'my' ? 'No learning paths yet' : 'No public paths found'}
+            {activeTab === 'my' ? 'No collections yet' : 'No public collections found'}
           </h2>
-          <p className="text-xs text-text-secondary mt-1 max-w-sm mx-auto">
+          <p className="mx-auto mt-1 max-w-sm text-xs text-text-secondary">
             {activeTab === 'my'
-              ? 'Create a custom path from scratch or import an entire YouTube playlist in one click.'
-              : 'Be the first to publish a public learning path to the community!'}
+              ? 'Create a collection from scratch or import an entire YouTube playlist in one click.'
+              : 'Be the first to publish a public collection to the community.'}
           </p>
           {activeTab === 'my' && (
-            <div className="flex justify-center gap-2 mt-4">
+            <div className="mt-4 flex justify-center gap-2">
               <Button variant="default" size="sm" onClick={() => setIsCreateOpen(true)}>
-                Create Path
+                Create Collection
               </Button>
               <Button variant="outline" size="sm" onClick={() => setIsImportOpen(true)}>
                 Import YouTube Playlist
@@ -204,30 +203,46 @@ export function LearningPathsListPage() {
           )}
         </Card>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredPaths.map((path) => (
-            <Card
-              key={path.id}
-              className="border border-border bg-surface overflow-hidden card-interactive p-0 flex flex-col justify-between"
-              onClick={() => navigate(`/learning/paths/${path.id}`)}
-            >
-              <div>
-                {/* Cover / Placeholder */}
-                <div className="h-32 bg-surface-subtle overflow-hidden relative">
-                  {path.cover_url && !path.cover_url.includes('unsplash.com') ? (
-                    <img
-                      src={path.cover_url}
-                      alt={path.title}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-text-muted bg-primary/5">
-                      <BookOpen size={28} className="text-primary/40" />
-                    </div>
-                  )}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredPaths.map((path) => {
+            const isOwner = path.creator_id === userId;
+            const total = path.totalLectures ?? 0;
+            const completed = path.completedLectures ?? 0;
+            const pct = path.progressPercent ?? 0;
+            const validCover =
+              path.cover_url && !path.cover_url.includes('unsplash.com') ? path.cover_url : null;
 
-                  <div className="absolute top-2 right-2">
-                    <Badge variant="secondary" className="text-2xs bg-surface/90 backdrop-blur-sm">
+            return (
+              <Card
+                key={path.id}
+                className="flex flex-col overflow-hidden border border-border bg-surface p-0 transition-colors hover:border-primary/40"
+              >
+                <div className="relative aspect-video overflow-hidden bg-surface-subtle">
+                  <Link
+                    to={`/learning/paths/${path.id}`}
+                    className="block h-full w-full focus-visible:outline-none"
+                  >
+                    {validCover ? (
+                      <img
+                        src={validCover}
+                        alt={path.title}
+                        className="h-full w-full object-cover transition-transform duration-300 hover:scale-[1.02]"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-primary/10 via-surface-subtle to-surface text-primary/60">
+                        <BookOpen size={26} />
+                        <span className="text-[11px] font-medium text-text-muted">
+                          {total === 0 ? 'Empty collection' : 'Learning collection'}
+                        </span>
+                      </div>
+                    )}
+                  </Link>
+
+                  <div className="pointer-events-none absolute left-2.5 top-2.5">
+                    <Badge
+                      variant="secondary"
+                      className="border border-border/60 bg-surface/90 text-2xs backdrop-blur-sm"
+                    >
                       {path.visibility === 'public' ? (
                         <span className="flex items-center gap-1">
                           <Globe size={10} /> Public
@@ -243,61 +258,119 @@ export function LearningPathsListPage() {
                       )}
                     </Badge>
                   </div>
+
+                  {isOwner && (
+                    <div className="absolute right-2 top-2">
+                      <ActionMenu>
+                        <ActionMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={`Manage ${path.title}`}
+                            className="grid size-8 place-items-center rounded-control border border-border/60 bg-surface/90 text-text-default backdrop-blur-sm hover:bg-surface"
+                          >
+                            <MoreHorizontal size={15} />
+                          </button>
+                        </ActionMenuTrigger>
+                        <ActionMenuContent aria-label={`Actions for ${path.title}`}>
+                          <ActionMenuItem
+                            className="dropdown-option"
+                            onSelect={() => setCoverTarget(path)}
+                          >
+                            <ImageIcon size={14} className="shrink-0" />
+                            <span>Change cover</span>
+                          </ActionMenuItem>
+                          <ActionMenuItem
+                            className="dropdown-option"
+                            onSelect={() => navigate(`/learning/paths/${path.id}`)}
+                          >
+                            <FolderOpen size={14} className="shrink-0" />
+                            <span>Open collection</span>
+                          </ActionMenuItem>
+                        </ActionMenuContent>
+                      </ActionMenu>
+                    </div>
+                  )}
                 </div>
 
-                <div className="p-4">
-                  <h2 className="text-sm font-heading font-bold text-text-default line-clamp-1">
+                <div className="flex flex-1 flex-col p-4">
+                  <Link
+                    to={`/learning/paths/${path.id}`}
+                    className="line-clamp-1 font-heading text-sm font-bold text-text-default hover:text-primary"
+                  >
                     {path.title}
-                  </h2>
-                  <p className="text-xs text-text-secondary mt-1 line-clamp-2 leading-relaxed">
+                  </Link>
+                  <p className="mt-1 line-clamp-2 min-h-[2.25rem] text-xs leading-relaxed text-text-secondary">
                     {path.description || 'No description provided.'}
                   </p>
-                </div>
-              </div>
 
-              <div className="px-4 py-3 border-t border-border/50 flex items-center justify-between text-2xs text-text-muted">
-                <span>Updated recently</span>
-                <span className="text-primary font-medium flex items-center gap-0.5">
-                  View path <ArrowRight size={10} />
-                </span>
-              </div>
-            </Card>
-          ))}
+                  <div className="mt-auto space-y-2 border-t border-border/60 pt-3">
+                    <div className="flex items-center justify-between text-[11px] text-text-muted tabular-nums">
+                      <span>
+                        {total} {total === 1 ? 'lecture' : 'lectures'}
+                      </span>
+                      {total > 0 && (
+                        <span>
+                          {completed}/{total} completed ({pct}%)
+                        </span>
+                      )}
+                    </div>
+                    {total > 0 && (
+                      <progress
+                        className="workspace-progress h-1.5 w-full"
+                        value={pct}
+                        max={100}
+                        aria-label={`${path.title} completion`}
+                      />
+                    )}
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
         </div>
       )}
 
-      {/* Create Path Modal */}
+      {coverTarget && (
+        <CollectionCoverModal
+          pathId={coverTarget.id}
+          title={coverTarget.title}
+          initialCoverUrl={coverTarget.cover_url}
+          initialCoverSource={coverTarget.cover_source}
+          onClose={() => setCoverTarget(null)}
+        />
+      )}
+
       <Modal title="Create collection" isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)}>
         <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
-          <h2 className="text-lg font-heading font-bold text-text-default mb-4">
-            Create Learning Path
+          <h2 className="mb-4 text-lg font-heading font-bold text-text-default">
+            Create Learning Collection
           </h2>
           <div className="space-y-4 text-xs">
             <div>
-              <label className="block font-medium text-text-secondary mb-1">Path Title *</label>
+              <label className="mb-1 block font-medium text-text-secondary">Title *</label>
               <input
                 type="text"
                 placeholder="e.g. Distributed Systems & Raft Consensus"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
-                className="w-full h-9 px-3 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none"
+                className="h-9 w-full rounded-control border border-border bg-background px-3 text-text-default focus:outline-none focus:ring-2 focus:ring-primary"
                 autoFocus
               />
             </div>
 
             <div>
-              <label className="block font-medium text-text-secondary mb-1">Description</label>
+              <label className="mb-1 block font-medium text-text-secondary">Description</label>
               <textarea
                 rows={3}
-                placeholder="What will learners master in this path?"
+                placeholder="What will learners master in this collection?"
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
-                className="w-full p-2.5 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none resize-none"
+                className="w-full resize-none rounded-control border border-border bg-background p-2.5 text-text-default focus:outline-none focus:ring-2 focus:ring-primary"
               />
             </div>
 
             <div>
-              <label className="block font-medium text-text-secondary mb-1">Visibility</label>
+              <label className="mb-1 block font-medium text-text-secondary">Visibility</label>
               <div className="grid grid-cols-3 gap-2">
                 {[
                   { id: 'private', label: 'Private', icon: Lock },
@@ -312,10 +385,10 @@ export function LearningPathsListPage() {
                       type="button"
                       onClick={() => setNewVisibility(v.id as PathVisibility)}
                       className={cn(
-                        'flex items-center justify-center gap-1.5 p-2 rounded-control border text-xs font-medium transition-colors cursor-pointer',
+                        'flex cursor-pointer items-center justify-center gap-1.5 rounded-control border p-2 text-xs font-medium transition-colors',
                         isSelected
-                          ? 'bg-primary text-primary-foreground border-primary'
-                          : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface',
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface',
                       )}
                     >
                       <Icon size={12} />
@@ -327,7 +400,7 @@ export function LearningPathsListPage() {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 mt-6">
+          <div className="mt-6 flex justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => setIsCreateOpen(false)}>
               Cancel
             </Button>
@@ -344,7 +417,12 @@ export function LearningPathsListPage() {
         </Card>
       </Modal>
 
-      <Modal title="Import YouTube" isOpen={isImportOpen} onClose={() => setIsImportOpen(false)} maxWidth="max-w-xl">
+      <Modal
+        title="Import YouTube"
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        maxWidth="max-w-xl"
+      >
         <div className="max-h-[85dvh] w-full space-y-4 overflow-y-auto rounded-card border border-border bg-surface p-4 sm:p-6">
           <header className="flex items-center justify-between">
             <h2 className="font-bold">Import YouTube videos</h2>
@@ -358,6 +436,7 @@ export function LearningPathsListPage() {
                 `${result.added} imported, ${result.duplicates} duplicates and ${result.skipped} unavailable skipped.`,
               );
               void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+              void queryClient.invalidateQueries({ queryKey: ['overview-paths'] });
               navigate(`/learning/paths/${result.id}`);
             }}
           />

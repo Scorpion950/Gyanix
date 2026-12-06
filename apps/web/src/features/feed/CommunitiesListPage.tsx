@@ -1,13 +1,18 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Item as ActionMenuItem } from '@radix-ui/react-dropdown-menu';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Users } from 'lucide-react';
+import { MoreHorizontal, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
+import { ActionMenu, ActionMenuContent, ActionMenuTrigger } from '@/components/ui/ActionMenu.tsx';
+import { Badge } from '@/components/ui/Badge.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
 import { Input } from '@/components/ui/Input.tsx';
+import { Modal } from '@/components/ui/Modal.tsx';
 import { usePeopleSearch } from '@/features/profile/usePeopleSearch.ts';
+import { toast } from 'sonner';
 
 type Community = {
   id: string;
@@ -20,19 +25,26 @@ type Community = {
   creator_id: string;
 };
 type Member = { user_id: string; role: string; username?: string; display_name?: string };
+
 export function CommunitiesListPage() {
   const id = useAuthStore((state) => state.session?.user.id);
+  const isAuthLoading = useAuthStore((state) => state.isLoading);
   const cache = useQueryClient();
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Community | true | null>(null);
   const [members, setMembers] = useState<Community | null>(null);
+  const [deleting, setDeleting] = useState<Community | null>(null);
+
   const rows = useQuery({
     queryKey: ['feed-communities'],
     queryFn: ({ signal }) => apiRequest<Community[]>('/feed/communities', { signal }),
+    enabled: Boolean(id) && !isAuthLoading,
   });
+
   const refresh = () => {
     void cache.invalidateQueries({ queryKey: ['feed-communities'] });
   };
+
   const join = useMutation({
     mutationFn: (row: Community) =>
       apiRequest(`/feed/communities/${row.id}/join`, {
@@ -41,6 +53,7 @@ export function CommunitiesListPage() {
       }),
     onSuccess: refresh,
   });
+
   const save = useMutation({
     mutationFn: (form: FormData) => {
       const current = editing !== true && editing;
@@ -63,10 +76,30 @@ export function CommunitiesListPage() {
       refresh();
     },
   });
+
+  const remove = useMutation({
+    mutationFn: (communityId: string) =>
+      apiRequest(`/feed/communities/${communityId}`, { method: 'DELETE' }),
+    onSuccess: (_, communityId) => {
+      if (members?.id === communityId) setMembers(null);
+      if (editing !== true && editing?.id === communityId) setEditing(null);
+      setDeleting(null);
+      cache.setQueryData<Community[]>(['feed-communities'], (current) =>
+        current?.filter((item) => item.id !== communityId),
+      );
+      void cache.invalidateQueries({ queryKey: ['feed-communities'] });
+      void cache.invalidateQueries({ queryKey: ['feed-posts'] });
+      void cache.invalidateQueries({ queryKey: ['projects'] });
+      void cache.invalidateQueries({ queryKey: ['profile'] });
+      toast.success('Community deleted.');
+    },
+  });
+
   const community = editing !== true ? editing : null;
   const found = rows.data?.filter((row) =>
     `${row.name} ${row.description}`.toLowerCase().includes(search.trim().toLowerCase()),
   );
+
   return (
     <div className="workspace-page">
       <header className="workspace-page-header">
@@ -79,8 +112,9 @@ export function CommunitiesListPage() {
           Create community
         </Button>
       </header>
+
       {editing && (
-        <Card className="p-4">
+        <Card className="p-4 sm:p-5">
           <form
             className="grid gap-3"
             onSubmit={(event) => {
@@ -110,7 +144,7 @@ export function CommunitiesListPage() {
                 defaultValue={community?.description}
               />
             </label>
-            <label className="flex gap-2">
+            <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" name="private" defaultChecked={community?.is_private} />{' '}
               Private community
             </label>
@@ -130,6 +164,7 @@ export function CommunitiesListPage() {
           </form>
         </Card>
       )}
+
       <Input
         type="search"
         aria-label="Search communities"
@@ -138,15 +173,17 @@ export function CommunitiesListPage() {
         value={search}
         onChange={(event) => setSearch(event.target.value)}
       />
-      {(rows.error || join.error) && (
+
+      {(rows.error || join.error || remove.error) && (
         <p role="alert" className="text-danger">
-          {rows.error?.message || join.error?.message}
+          {remove.error?.message || rows.error?.message || join.error?.message}
         </p>
       )}
       {rows.isPending && <p role="status">Loading communities…</p>}
       {rows.isSuccess && !found?.length && (
         <Card className="p-5 text-text-muted">No communities match your search.</Card>
       )}
+
       {members && (
         <Members
           key={members.id}
@@ -155,45 +192,200 @@ export function CommunitiesListPage() {
           close={() => setMembers(null)}
         />
       )}
+
+      {deleting && (
+        <DeleteCommunityDialog
+          community={deleting}
+          pending={remove.isPending}
+          error={remove.error?.message}
+          onClose={() => {
+            remove.reset();
+            setDeleting(null);
+          }}
+          onConfirm={() => remove.mutate(deleting.id)}
+        />
+      )}
+
       <ul className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-        {found?.map((row) => (
-          <li key={row.id}>
-            <Card className="flex h-full min-w-0 flex-col gap-3 p-4">
-              <h2 className="break-words text-lg font-bold">{row.name}</h2>
-              <p className="break-words text-text-secondary">{row.description}</p>
-              <p className="flex items-center gap-2 text-sm text-text-muted">
-                <Users size={15} />
-                {row.member_count} members{row.is_private ? ' · Private' : ''}
-              </p>
-              <div className="mt-auto flex flex-wrap gap-2">
-                <Button size="sm" asChild>
-                  <Link to={`/feed?community=${row.slug}`}>Open feed</Link>
-                </Button>
-                {row.isMember && (
-                  <Button size="sm" variant="secondary" onClick={() => setMembers(row)}>
-                    Members
+        {found?.map((row) => {
+          const isOwner = row.creator_id === id;
+          return (
+            <li key={row.id}>
+              <Card className="flex h-full min-w-0 flex-col gap-3 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="break-words text-lg font-bold">{row.name}</h2>
+                      {row.is_private && (
+                        <Badge variant="secondary" className="text-2xs">
+                          Private
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+                  {isOwner && (
+                    <ActionMenu>
+                      <ActionMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Manage ${row.name}`}
+                        >
+                          <MoreHorizontal size={16} />
+                        </Button>
+                      </ActionMenuTrigger>
+                      <ActionMenuContent aria-label={`Management options for ${row.name}`}>
+                        <ActionMenuItem
+                          className="dropdown-option"
+                          onSelect={() => setEditing(row)}
+                        >
+                          <Pencil size={14} className="shrink-0" />
+                          <span>Edit community</span>
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          className="dropdown-option"
+                          onSelect={() => setMembers(row)}
+                        >
+                          <Users size={14} className="shrink-0" />
+                          <span>Manage members</span>
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          className="dropdown-option text-danger"
+                          onSelect={() => {
+                            remove.reset();
+                            setDeleting(row);
+                          }}
+                        >
+                          <Trash2 size={14} className="shrink-0" />
+                          <span>Delete community</span>
+                        </ActionMenuItem>
+                      </ActionMenuContent>
+                    </ActionMenu>
+                  )}
+                </div>
+
+                <p className="break-words text-sm text-text-secondary">{row.description}</p>
+                <p className="flex items-center gap-2 text-xs text-text-muted">
+                  <Users size={14} aria-hidden="true" />
+                  <span>
+                    {row.member_count} {row.member_count === 1 ? 'member' : 'members'}
+                  </span>
+                </p>
+
+                <div className="mt-auto flex flex-wrap gap-2 pt-1">
+                  <Button size="sm" asChild>
+                    <Link to={`/feed?community=${row.slug}`}>Open feed</Link>
                   </Button>
-                )}
-                {row.creator_id === id ? (
-                  <Button size="sm" variant="ghost" onClick={() => setEditing(row)}>
-                    Edit
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={join.isPending}
-                    onClick={() => join.mutate(row)}
-                  >
-                    {row.isMember ? 'Leave' : 'Join'}
-                  </Button>
-                )}
-              </div>
-            </Card>
-          </li>
-        ))}
+                  {row.isMember && (
+                    <Button size="sm" variant="secondary" onClick={() => setMembers(row)}>
+                      Members
+                    </Button>
+                  )}
+                  {!isOwner && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={join.isPending}
+                      onClick={() => join.mutate(row)}
+                    >
+                      {row.isMember ? 'Leave' : 'Join'}
+                    </Button>
+                  )}
+                </div>
+              </Card>
+            </li>
+          );
+        })}
       </ul>
     </div>
+  );
+}
+
+function DeleteCommunityDialog({
+  community,
+  pending,
+  error,
+  onClose,
+  onConfirm,
+}: {
+  community: Community;
+  pending: boolean;
+  error?: string | undefined;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const [typedName, setTypedName] = useState('');
+  const confirmed = typedName.trim() === community.name;
+
+  return (
+    <Modal
+      isOpen
+      title={`Delete ${community.name}`}
+      onClose={() => {
+        if (!pending) onClose();
+      }}
+      maxWidth="max-w-md"
+    >
+      <Card className="space-y-4 border border-border bg-surface p-5 shadow-popover sm:p-6">
+        <header className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-heading font-bold text-danger">Delete community</h2>
+            <p className="mt-0.5 text-xs text-text-secondary">
+              You are about to permanently delete <strong>{community.name}</strong>.
+            </p>
+          </div>
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={pending} aria-label="Close">
+            <X size={16} />
+          </Button>
+        </header>
+
+        <div className="space-y-2 rounded-control border border-danger/30 bg-danger/5 p-3 text-xs text-text-secondary">
+          <p className="font-semibold text-text-default">What will be deleted:</p>
+          <ul className="list-disc space-y-1 pl-4">
+            <li>This community and all {community.member_count} member enrollments</li>
+            <li>All posts, comments, likes, and bookmarks inside this community</li>
+          </ul>
+          <p className="pt-1 text-text-muted">
+            Personal user accounts and independent projects will remain intact.
+          </p>
+        </div>
+
+        <label className="grid gap-1.5 text-xs font-medium">
+          <span>
+            Type <strong>{community.name}</strong> to confirm deletion
+          </span>
+          <Input
+            value={typedName}
+            onChange={(e) => setTypedName(e.target.value)}
+            placeholder={community.name}
+            disabled={pending}
+            autoComplete="off"
+          />
+        </label>
+
+        {error && (
+          <p role="alert" className="text-xs text-danger">
+            {error}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" disabled={pending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="danger"
+            disabled={!confirmed}
+            isLoading={pending}
+            onClick={onConfirm}
+          >
+            Delete community
+          </Button>
+        </div>
+      </Card>
+    </Modal>
   );
 }
 

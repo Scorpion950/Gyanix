@@ -26,6 +26,11 @@ const toRow = (input: UpdateLearningPathInput) => ({
   ...(input.title !== undefined && { title: input.title }),
   ...(input.description !== undefined && { description: input.description }),
   ...(input.coverUrl !== undefined && { cover_url: input.coverUrl || null }),
+  ...(input.coverSource !== undefined
+    ? { cover_source: input.coverSource }
+    : input.coverUrl
+      ? { cover_source: 'custom' as const }
+      : {}),
   ...(input.visibility !== undefined && { visibility: input.visibility }),
 });
 
@@ -128,14 +133,59 @@ export const learningPathService = {
   },
 
   async updatePath(db: Client, userId: string, pathId: string, input: UpdateLearningPathInput) {
+    const fields = toRow(input);
     const { data, error } = await db
       .from('learning_paths')
-      .update(toRow(input))
+      .update(fields)
       .eq('creator_id', userId)
       .eq('id', pathId)
       .select()
       .maybeSingle();
-    return visibleRecord(data, error, 'Learning collection');
+    const updated = visibleRecord(data, error, 'Learning collection');
+    if (fields.cover_source === 'auto') {
+      const sync = await supabaseAdmin.rpc('sync_collection_auto_cover', { target_path: pathId });
+      assertDb(sync.error);
+      const refreshed = await db.from('learning_paths').select('*').eq('id', pathId).maybeSingle();
+      return visibleRecord(refreshed.data, refreshed.error, 'Learning collection');
+    }
+    return updated;
+  },
+
+  async uploadCover(
+    db: Client,
+    userId: string,
+    pathId: string,
+    buffer: Buffer,
+    mimeType: 'image/jpeg' | 'image/png' | 'image/webp',
+  ) {
+    await this.assertOwner(db, pathId, userId);
+    const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+    const objectPath = `${userId}/${pathId}/cover.${ext}`;
+    let upload = await supabaseAdmin.storage.from('collection-covers').upload(objectPath, buffer, {
+      contentType: mimeType,
+      upsert: true,
+    });
+    if (upload.error?.message?.toLowerCase().includes('not found')) {
+      await supabaseAdmin.storage.createBucket('collection-covers', {
+        public: true,
+        fileSizeLimit: 2 * 1024 * 1024,
+        allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+      });
+      upload = await supabaseAdmin.storage.from('collection-covers').upload(objectPath, buffer, {
+        contentType: mimeType,
+        upsert: true,
+      });
+    }
+    if (upload.error) {
+      throw createError(
+        'Could not upload cover image. Check storage configuration.',
+        503,
+        'STORAGE_UNAVAILABLE',
+      );
+    }
+    const { data: urlData } = supabaseAdmin.storage.from('collection-covers').getPublicUrl(objectPath);
+    const coverUrl = `${urlData.publicUrl}?v=${Date.now()}`;
+    return this.updatePath(db, userId, pathId, { coverUrl, coverSource: 'custom' });
   },
 
   async assertOwner(db: Client, id: string, userId: string) {

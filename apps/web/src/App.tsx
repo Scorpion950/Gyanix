@@ -1,6 +1,6 @@
 import { useWorkspacePreferences } from './features/profile/useWorkspacePreferences.ts';
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
-import { Link, Routes, Route, Navigate } from 'react-router-dom';
+import { Link, Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from './stores/authStore.ts';
 import { AppShell } from './components/layout/AppShell.tsx';
 import { AuthLayout } from './components/layout/AuthLayout.tsx';
@@ -15,7 +15,9 @@ import {
   authCallbackPath,
   authConfigured,
   authReturnPath,
+  consumeAuthReturnTarget,
   getAuthReturnError,
+  safeReturnPath,
   supabase,
 } from './lib/supabase.ts';
 import { queryClient } from './lib/queryClient.ts';
@@ -129,6 +131,7 @@ function PlaygroundRoute() {
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { session, isLoading } = useAuthStore();
+  const location = useLocation();
   const canShowWorkspace = !isLoading && Boolean(session);
 
   useLayoutEffect(() => {
@@ -136,15 +139,27 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }, [canShowWorkspace]);
 
   if (isLoading) return <LoadingScreen />;
-  if (!session) return <Navigate to="/login" replace />;
+  if (!session) {
+    const dest = safeReturnPath(`${location.pathname}${location.search}`);
+    return (
+      <Navigate
+        to={dest ? `/login?next=${encodeURIComponent(dest)}` : '/login'}
+        replace
+      />
+    );
+  }
   return <Suspense fallback={<LoadingScreen destination="workspace" />}>{children}</Suspense>;
 }
 
 function GuestRoute({ children }: { children: React.ReactNode }) {
   const { session, isLoading } = useAuthStore();
+  const [params] = useSearchParams();
 
   if (isLoading) return <LoadingScreen />;
-  if (session) return <Navigate to="/dashboard" replace />;
+  if (session) {
+    const next = safeReturnPath(params.get('next'));
+    return <Navigate to={next ?? '/dashboard'} replace />;
+  }
   return <>{children}</>;
 }
 
@@ -281,7 +296,10 @@ export default function App() {
 function AuthCallback({ error }: { error: string | null }) {
   const { isLoading, session } = useAuthStore();
   if (isLoading) return <LoadingScreen />;
-  if (!error && session) return <Navigate to="/dashboard" replace />;
+  if (!error && session) {
+    const next = consumeAuthReturnTarget();
+    return <Navigate to={next ?? '/dashboard'} replace />;
+  }
   return (
     <div className="auth-content">
       <h1>Couldn’t finish signing in</h1>

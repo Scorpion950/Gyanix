@@ -114,7 +114,7 @@ export function PrivacyPreferences() {
                 <Select
                   value={
                     privacy.visibility_preferences?.[field] ??
-                    (field === 'collections'
+                    (field === 'collections' || field === 'projects' || field === 'communities'
                       ? 'public'
                       : field === 'current_learning' || field === 'study_activity'
                         ? 'friends'

@@ -13,8 +13,6 @@ export const socialService = {
         isFriend: false,
         isFriendPendingSent: false,
         isFriendPendingReceived: false,
-        isFollowing: false,
-        isFollowedBy: false,
         isBlocked: false,
         isBlockedBy: false,
       };
@@ -30,8 +28,6 @@ export const socialService = {
     let isFriend = false;
     let isFriendPendingSent = false;
     let isFriendPendingReceived = false;
-    let isFollowing = false;
-    let isFollowedBy = false;
     let isBlocked = false;
     let isBlockedBy = false;
 
@@ -39,12 +35,10 @@ export const socialService = {
       if (rel.user_id === userId && rel.target_user_id === targetUserId) {
         if (rel.status === 'friends') isFriend = true;
         if (rel.status === 'friend_pending_sent') isFriendPendingSent = true;
-        if (rel.status === 'following') isFollowing = true;
         if (rel.status === 'blocked') isBlocked = true;
       } else if (rel.user_id === targetUserId && rel.target_user_id === userId) {
         if (rel.status === 'friends') isFriend = true;
         if (rel.status === 'friend_pending_sent') isFriendPendingReceived = true;
-        if (rel.status === 'following') isFollowedBy = true;
         if (rel.status === 'blocked') isBlockedBy = true;
       }
     }
@@ -53,8 +47,6 @@ export const socialService = {
       isFriend,
       isFriendPendingSent,
       isFriendPendingReceived,
-      isFollowing,
-      isFollowedBy,
       isBlocked,
       isBlockedBy,
     };
@@ -179,62 +171,7 @@ export const socialService = {
   },
 
   /**
-   * Follow a user (one-way)
-   */
-  async follow(userId: string, targetUserId: string) {
-    if (userId === targetUserId) throw new Error('Cannot follow yourself');
-
-    const status = await this.getRelationshipStatus(userId, targetUserId);
-    if (status.isBlocked || status.isBlockedBy) throw new Error('Action not allowed');
-
-    const { error } = await supabaseAdmin
-      .from('social_relationships')
-      .upsert({
-        user_id: userId,
-        target_user_id: targetUserId,
-        status: 'following',
-      });
-
-    assertDb(error);
-
-    // Notify target
-    const { data: follower } = await supabaseAdmin
-      .from('profiles')
-      .select('display_name, username')
-      .eq('auth_user_id', userId)
-      .single();
-
-    const followerName = follower?.display_name || follower?.username || 'Someone';
-
-    await notificationService.create({
-      userId: targetUserId,
-      type: 'new_follower',
-      title: 'New Follower',
-      body: `${followerName} started following you.`,
-      actionUrl: `/u/${follower?.username}`,
-      metadata: { followerId: userId },
-    });
-
-    return { success: true };
-  },
-
-  /**
-   * Unfollow
-   */
-  async unfollow(userId: string, targetUserId: string) {
-    const { error } = await supabaseAdmin
-      .from('social_relationships')
-      .delete()
-      .eq('user_id', userId)
-      .eq('target_user_id', targetUserId)
-      .eq('status', 'following');
-
-    assertDb(error);
-    return { success: true };
-  },
-
-  /**
-   * Block a user (removes any existing friendships or follows both ways)
+   * Block a user (removes any existing friendships or requests both ways)
    */
   async block(userId: string, targetUserId: string) {
     if (userId === targetUserId) throw new Error('Cannot block yourself');

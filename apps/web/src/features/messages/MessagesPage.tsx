@@ -1,15 +1,21 @@
 import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, MessageSquare, Pin, Search, Send } from 'lucide-react';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Check, Pin, Search, Send } from 'lucide-react';
+import { Avatar } from '@/components/ui/Avatar.tsx';
+import { Badge } from '@/components/ui/Badge.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { apiRequest } from '@/lib/api.ts';
-import { supabase } from '@/lib/supabase.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { usePeopleSearch, type Person } from '@/features/profile/usePeopleSearch.ts';
+import {
+  useConversationsList,
+  useUnreadMessagesCount,
+  type ConversationSummary,
+} from './useMessageSync.ts';
 
 type Message = {
   id: string;
@@ -19,17 +25,18 @@ type Message = {
   is_pinned: boolean;
   created_at: string;
 };
-type Conversation = {
-  id: string;
-  title: string | null;
-  other_user: Person | null;
-  latest_message: Pick<Message, 'id' | 'content' | 'created_at'> | null;
-  unread: number;
-  read_through: string | null;
-};
+
 const pageSize = 40;
 const timestamp = (value: string) =>
   new Date(value).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+
+const shortTime = (value: string) => {
+  const date = new Date(value);
+  const now = new Date();
+  return date.toDateString() === now.toDateString()
+    ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+};
 
 export function MessagesPage() {
   const id = useAuthStore((state) => state.session?.user.id);
@@ -40,12 +47,9 @@ export function MessagesPage() {
   const [filter, setFilter] = useState('');
   const people = usePeopleSearch(search);
   const key = ['conversations', id];
-  const list = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => apiRequest<Conversation[]>('/messages/conversations', { signal }),
-    refetchInterval: pollWithBackoff(15_000),
-    retry: false,
-  });
+  const list = useConversationsList();
+  const totalUnread = useUnreadMessagesCount();
+
   const open = useMutation({
     mutationFn: (person: Person) =>
       apiRequest<{ conversationId: string }>('/messages/conversations/dm', {
@@ -59,42 +63,29 @@ export function MessagesPage() {
     },
   });
 
-  useEffect(() => {
-    if (!id) return;
-    const channel = supabase
-      .channel(`messages:${id}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (event) => {
-        void cache.invalidateQueries({
-          queryKey: ['conversation', id, event.new['conversation_id']],
-        });
-        void cache.invalidateQueries({ queryKey: ['conversations', id] });
-      })
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED')
-          void cache.invalidateQueries({ queryKey: ['conversations', id] });
-      });
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [cache, id]);
-
   const filtered = (list.data ?? []).filter((item) =>
     `${item.title ?? ''} ${item.other_user?.username ?? ''} ${item.other_user?.display_name ?? ''}`
       .toLowerCase()
       .includes(filter.toLowerCase()),
   );
   const conversation = list.data?.find((entry) => entry.id === cid);
+
   return (
     <div className="workspace-page">
       <header className="workspace-page-header">
         <div>
-          <h1>Messages</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1>Messages</h1>
+            {totalUnread > 0 && (
+              <Badge variant="default">{totalUnread} unread</Badge>
+            )}
+          </div>
           <p>Continue a conversation or find someone by username.</p>
         </div>
       </header>
-      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(220px,.65fr)_minmax(0,1.35fr)]">
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(240px,.7fr)_minmax(0,1.3fr)]">
         <Card className={`min-w-0 space-y-3 p-4 ${cid ? 'hidden lg:block' : ''}`}>
-          <label className="grid gap-1 font-semibold">
+          <label className="grid gap-1 text-xs font-semibold">
             Find by username
             <Input
               type="search"
@@ -103,35 +94,40 @@ export function MessagesPage() {
               onChange={(event) => setSearch(event.target.value)}
             />
           </label>
-          {search.length >= 2 && (
-            <div className="divide-y divide-border">
-              {people.isFetching && <p role="status">Searching…</p>}
-              {people.data?.length === 0 && (
-                <p className="text-text-muted">No discoverable users found.</p>
+          {search.trim().length >= 2 && (
+            <div className="divide-y divide-border rounded-control border border-border bg-surface-subtle">
+              {people.isFetching && (
+                <p role="status" className="px-3 py-2 text-xs text-text-muted">
+                  Searching…
+                </p>
+              )}
+              {people.data?.length === 0 && !people.isFetching && (
+                <p className="px-3 py-2 text-xs text-text-muted">No discoverable users found.</p>
               )}
               {people.data?.map((person) => (
                 <button
-                  className="workspace-list-row"
+                  className="workspace-list-row px-3"
                   type="button"
                   key={person.auth_user_id}
                   disabled={open.isPending}
                   onClick={() => open.mutate(person)}
                 >
-                  <MessageSquare size={16} />
-                  <span className="min-w-0 break-words">
-                    {person.display_name} <small>@{person.username}</small>
+                  <Avatar size="sm" src={person.avatar_url ?? undefined} alt={person.display_name} />
+                  <span className="min-w-0 flex-1 break-words text-xs">
+                    <strong className="block truncate">{person.display_name}</strong>
+                    <small className="text-text-muted">@{person.username}</small>
                   </span>
                 </button>
               ))}
             </div>
           )}
           {(open.error || people.error || list.error) && (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-xs text-danger">
               {open.error?.message || people.error?.message || list.error?.message}
             </p>
           )}
           <div className="relative">
-            <Search size={16} className="absolute left-3 top-3 text-text-muted" />
+            <Search size={16} className="pointer-events-none absolute left-3 top-3 text-text-muted" />
             <Input
               type="search"
               aria-label="Filter conversations"
@@ -142,42 +138,70 @@ export function MessagesPage() {
             />
           </div>
           <ul className="divide-y divide-border">
-            {filtered.map((entry) => (
-              <li key={entry.id}>
-                <Link
-                  to={`/messages?conversation=${entry.id}`}
-                  className="workspace-list-row"
-                  aria-current={entry.id === cid ? 'page' : undefined}
-                >
-                  <span className="min-w-0 flex-1">
-                    <strong className="block truncate">
-                      {entry.other_user?.display_name || entry.title || 'Conversation'}
-                    </strong>
-                    <small className="block truncate text-text-muted">
-                      {entry.latest_message?.content || 'Start the conversation'}
-                    </small>
-                  </span>
-                  {entry.unread > 0 && (
-                    <span
-                      className="shrink-0 rounded bg-primary/10 px-1.5 text-xs text-primary"
-                      aria-label={`${entry.unread} unread`}
-                    >
-                      {entry.unread}
+            {filtered.map((entry) => {
+              const name = entry.other_user?.display_name || entry.title || 'Conversation';
+              const active = entry.id === cid;
+              const unread = Number(entry.unread) > 0;
+              return (
+                <li key={entry.id}>
+                  <Link
+                    to={`/messages?conversation=${entry.id}`}
+                    className={`workspace-list-row items-start py-2.5 ${active ? 'bg-primary/10 text-primary' : ''}`}
+                    aria-current={active ? 'page' : undefined}
+                  >
+                    <Avatar
+                      size="sm"
+                      src={entry.other_user?.avatar_url ?? undefined}
+                      alt={name}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline justify-between gap-2">
+                        <strong className={`truncate text-sm ${unread ? 'text-text-default' : ''}`}>
+                          {name}
+                        </strong>
+                        {entry.latest_message && (
+                          <time
+                            dateTime={entry.latest_message.created_at}
+                            className="shrink-0 text-[11px] font-normal text-text-muted tabular-nums"
+                          >
+                            {shortTime(entry.latest_message.created_at)}
+                          </time>
+                        )}
+                      </span>
+                      <small
+                        className={`block truncate text-xs ${
+                          unread ? 'font-medium text-text-default' : 'text-text-muted'
+                        }`}
+                      >
+                        {entry.latest_message?.content || 'Start the conversation'}
+                      </small>
                     </span>
-                  )}
-                </Link>
-              </li>
-            ))}
+                    {unread && (
+                      <span
+                        className="mt-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-primary px-1.5 py-0.5 text-[11px] font-semibold text-primary-foreground"
+                        aria-label={`${entry.unread} unread`}
+                      >
+                        {entry.unread}
+                      </span>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
-          {list.isPending && <p role="status">Loading conversations…</p>}
+          {list.isPending && (
+            <p role="status" className="text-xs text-text-muted">
+              Loading conversations…
+            </p>
+          )}
           {list.isSuccess && !filtered.length && (
-            <p className="text-text-muted">No conversations in this view.</p>
+            <p className="text-xs text-text-muted">No conversations in this view.</p>
           )}
         </Card>
         {cid ? (
           <Thread key={cid} id={cid} userId={id} conversation={conversation} />
         ) : (
-          <Card className="hidden p-6 text-text-muted lg:block">
+          <Card className="hidden p-8 text-center text-sm text-text-muted lg:block">
             Select a conversation to start reading.
           </Card>
         )}
@@ -193,7 +217,7 @@ function Thread({
 }: {
   id: string;
   userId?: string | undefined;
-  conversation?: Conversation | undefined;
+  conversation?: ConversationSummary | undefined;
 }) {
   const cache = useQueryClient();
   const [text, setText] = useState('');
@@ -211,30 +235,43 @@ function Thread({
         { signal },
       ),
     getNextPageParam: (last) => (last.length === pageSize ? last.at(-1)?.id : undefined),
-    refetchInterval: pollWithBackoff(15_000),
+    refetchInterval: pollWithBackoff(30_000),
     retry: false,
   });
+
   const recent = messages.data?.pages[0]?.[0]?.id;
   useEffect(() => {
     if (!recent || recent === read) return;
-    const timer = window.setTimeout(() => {
+    let cancelled = false;
+    function markNow() {
+      if (cancelled || document.visibilityState !== 'visible') return;
       void apiRequest(`/messages/conversations/${id}/read`, {
         method: 'POST',
         body: JSON.stringify({ messageId: recent }),
       })
         .then(() => {
+          if (cancelled) return;
           setRead(recent);
           void cache.invalidateQueries({ queryKey: ['conversations', userId] });
+          void cache.invalidateQueries({ queryKey: ['notifications-unread-count', userId] });
+          void cache.invalidateQueries({ queryKey: ['notifications-list', userId] });
         })
         .catch(() => {});
-    }, 250);
-    return () => window.clearTimeout(timer);
+    }
+    const timer = window.setTimeout(markNow, 250);
+    document.addEventListener('visibilitychange', markNow);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', markNow);
+    };
   }, [cache, id, read, recent, userId]);
 
   const refresh = () => {
     void cache.invalidateQueries({ queryKey: key });
     void cache.invalidateQueries({ queryKey: ['conversations', userId] });
   };
+
   const send = useMutation({
     mutationFn: () =>
       apiRequest('/messages/send', {
@@ -253,16 +290,20 @@ function Thread({
       refresh();
     },
   });
+
   const action = useMutation({
     mutationFn: ({ path, body }: { path: string; body?: string }) =>
       apiRequest(path, { method: 'POST', ...(body && { body }) }),
     onSuccess: refresh,
   });
+
   const rows = [
     ...new Map(
       (messages.data?.pages.flat() ?? []).map((message) => [message.id, message]),
     ).values(),
   ].reverse();
+  const title = conversation?.other_user?.display_name || conversation?.title || 'Conversation';
+
   return (
     <Card className="min-w-0 space-y-4 p-4">
       <header className="flex flex-wrap items-center gap-3 border-b border-border pb-3">
@@ -272,12 +313,20 @@ function Thread({
             Back
           </Link>
         </Button>
+        {conversation?.other_user && (
+          <Avatar
+            size="sm"
+            src={conversation.other_user.avatar_url ?? undefined}
+            alt={title}
+          />
+        )}
         <div className="min-w-0 flex-1">
-          <h2 className="break-words font-bold">
-            {conversation?.other_user?.display_name || conversation?.title || 'Conversation'}
-          </h2>
+          <h2 className="break-words font-bold">{title}</h2>
           {conversation?.other_user && (
-            <Link className="text-primary" to={`/u/${conversation.other_user.username}`}>
+            <Link
+              className="text-xs text-primary hover:underline"
+              to={`/u/${encodeURIComponent(conversation.other_user.username)}`}
+            >
               @{conversation.other_user.username}
             </Link>
           )}

@@ -55,6 +55,39 @@ export const supabase = createClient(
 );
 
 export const authCallbackPath = '/auth/callback';
+const authReturnTargetKey = 'gyanix:auth-return-to';
+
+export function safeReturnPath(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return null;
+  }
+  if (['/login', '/register', '/auth/callback', '/forgot-password', '/reset-password'].includes(trimmed.split('?')[0] ?? '')) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function saveAuthReturnTarget(path: string | null | undefined) {
+  const safe = safeReturnPath(path);
+  try {
+    if (safe) sessionStorage.setItem(authReturnTargetKey, safe);
+    else sessionStorage.removeItem(authReturnTargetKey);
+  } catch {
+    // Ignore storage unavailability in restricted browsing modes.
+  }
+}
+
+export function consumeAuthReturnTarget(): string | null {
+  try {
+    const value = sessionStorage.getItem(authReturnTargetKey);
+    sessionStorage.removeItem(authReturnTargetKey);
+    return safeReturnPath(value);
+  } catch {
+    return null;
+  }
+}
 
 export function authCallbackUrl() {
   return new URL(authCallbackPath, window.location.origin).href;
@@ -66,13 +99,14 @@ export const authConnectionMessage = import.meta.env.DEV
   ? 'Cannot reach Supabase Auth. Check that VITE_SUPABASE_URL points to an active project and that its hostname resolves.'
   : 'Cannot reach the sign-in service. Please try again shortly.';
 
-export async function startSocialSignIn(provider: SocialProvider) {
+export async function startSocialSignIn(provider: SocialProvider, returnTo?: string | null) {
   if (!project) {
     return import.meta.env.DEV
       ? 'Add the Supabase project URL and public key to apps/web/.env, then restart the frontend.'
       : 'Sign-in is temporarily unavailable.';
   }
 
+  saveAuthReturnTarget(returnTo);
   const name = provider === 'google' ? 'Google' : 'GitHub';
   try {
     // signInWithOAuth builds a URL without contacting Supabase. Check the host

@@ -96,6 +96,14 @@ export const messagingService = {
       .eq('user_id', userId)
       .lt('last_read_at', message.created_at);
     assertDb(updated.error);
+    const cleared = await supabaseAdmin
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('user_id', userId)
+      .eq('type', 'new_message')
+      .eq('is_read', false)
+      .eq('metadata->>conversationId', conversationId);
+    assertDb(cleared.error);
     return null;
   },
 

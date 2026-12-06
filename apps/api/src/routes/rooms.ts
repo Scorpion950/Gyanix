@@ -1,3 +1,4 @@
+import { PlaybackControlModeSchema, UpdateRoomSettingsSchema } from '@gyanix/shared';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
@@ -42,10 +43,12 @@ roomsRouter.post(
         pin,
         maxParticipants: z.number().int().min(2).max(16).default(6),
         memberControl: z.boolean().default(false),
+        playbackControlMode: PlaybackControlModeSchema.optional(),
         scheduled: z.string().datetime({ offset: true }).optional().nullable(),
       })
       .parse(req.body);
     const { db } = context(req);
+    const controlMode = input.playbackControlMode ?? (input.memberControl ? 'everyone' : 'host_only');
     const { data, error } = await db.rpc('create_study_room', {
       name: input.name,
       topic: input.topic,
@@ -54,7 +57,7 @@ roomsRouter.post(
       pin: input.pin ?? null,
       capacity: input.maxParticipants,
       video: roomVideo(input.currentVideoUrl),
-      member_control: input.memberControl,
+      member_control: controlMode === 'everyone',
       scheduled: input.scheduled ?? null,
     });
     if (error?.code === '23514' && error.message === 'Too many active rooms') {
@@ -64,7 +67,22 @@ roomsRouter.post(
         'ROOM_LIMIT',
       );
     }
-    res.status(201).json({ success: true, data: { id: visibleRecord(data, error, 'Study room') } });
+    const createdId = visibleRecord(data, error, 'Study room');
+    if (controlMode === 'locked') {
+      const lockResult = await db.rpc('update_room_settings', {
+        target: createdId,
+        new_name: input.name,
+        new_topic: input.topic,
+        new_description: input.description,
+        new_visibility: input.visibility,
+        new_control_mode: 'locked',
+        new_pin: input.pin ?? null,
+        clear_pin: false,
+        new_capacity: input.maxParticipants,
+      });
+      assertDb(lockResult.error);
+    }
+    res.status(201).json({ success: true, data: { id: createdId } });
   }),
 );
 roomsRouter.post(
@@ -80,11 +98,18 @@ roomsRouter.post(
         pin,
       })
       .parse(req.body);
-    const { data, error } = await context(req).db.rpc('join_study_room', {
+    const { data, error } = await context(req).db.rpc('join_study_room_with_code', {
       lookup: input.code,
+      room_code: input.code,
       pin: input.pin ?? null,
     });
     res.json({ success: true, data: { id: visibleRecord(data, error, 'Study room') } });
+  }),
+);
+roomsRouter.get(
+  '/:id/preview',
+  asyncRoute(async (req, res) => {
+    res.json({ success: true, data: await roomService.previewRoom(context(req).db, roomId(req)) });
   }),
 );
 roomsRouter.get(
@@ -95,13 +120,49 @@ roomsRouter.get(
 );
 roomsRouter.post(
   '/:id/join',
+  rateLimit(10, 60_000),
   asyncRoute(async (req, res) => {
-    const { accessCode } = z.object({ accessCode: pin }).parse(req.body);
-    const { data, error } = await context(req).db.rpc('join_study_room', {
+    const { accessCode, roomCode } = z
+      .object({ accessCode: pin, roomCode: pin })
+      .parse(req.body ?? {});
+    const { data, error } = await context(req).db.rpc('join_study_room_with_code', {
       lookup: roomId(req),
+      room_code: roomCode ?? null,
       pin: accessCode ?? null,
     });
     res.json({ success: true, data: { id: visibleRecord(data, error, 'Study room') } });
+  }),
+);
+roomsRouter.patch(
+  '/:id/settings',
+  asyncRoute(async (req, res) => {
+    const input = UpdateRoomSettingsSchema.parse(req.body);
+    const { db } = context(req);
+    const id = roomId(req);
+    const { data, error } = await db.rpc('update_room_settings', {
+      target: id,
+      new_name: input.name,
+      new_topic: input.topic,
+      new_description: input.description,
+      new_visibility: input.visibility,
+      new_control_mode: input.playbackControlMode,
+      new_pin: input.pin ?? null,
+      clear_pin: Boolean(input.clearPin),
+      new_capacity: input.maxParticipants ?? null,
+    });
+    visibleRecord(data, error, 'Study room');
+    res.json({ success: true, data: await roomService.getRoom(db, id) });
+  }),
+);
+roomsRouter.delete(
+  '/:id/participants/:userId',
+  asyncRoute(async (req, res) => {
+    const { error } = await context(req).db.rpc('remove_room_participant', {
+      target: roomId(req),
+      member: recordId.parse(req.params['userId']),
+    });
+    assertDb(error);
+    res.json({ success: true, data: null });
   }),
 );
 roomsRouter.post(

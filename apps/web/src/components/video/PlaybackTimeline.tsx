@@ -11,6 +11,7 @@ type Props = {
   live: boolean;
   shared: boolean;
   canControl: boolean;
+  locked?: boolean | undefined;
   joinPlayback?: (() => void) | undefined;
   onToggle: () => void;
   onSeek: (seconds: number) => void;
@@ -24,6 +25,7 @@ export function PlaybackTimeline({
   live,
   shared,
   canControl,
+  locked = false,
   joinPlayback,
   onToggle,
   onSeek,
@@ -71,7 +73,9 @@ export function PlaybackTimeline({
           {live ? ' · Live' : duration > 0 ? ` / ${formatTimestamp(duration)}` : ''}
         </span>
         {shared && !canControl && (
-          <span className="text-sm text-text-secondary">Host controls playback</span>
+          <span className="text-sm text-text-secondary">
+            {locked ? 'Playback locked by host' : 'Host controls playback'}
+          </span>
         )}
         {joinPlayback && (
           <Button type="button" size="sm" className="ml-auto" onClick={joinPlayback}>

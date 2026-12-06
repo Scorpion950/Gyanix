@@ -7,6 +7,7 @@ import { TopBar } from './TopBar.tsx';
 import { UniversalSearchModal } from '@/components/search/UniversalSearchModal.tsx';
 import { useUIStore } from '@/stores/uiStore.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
+import { useMessageSync } from '@/features/messages/useMessageSync.ts';
 import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { cn } from '@/lib/utils.ts';
 import './workspace.css';
@@ -18,6 +19,9 @@ export function AppShell() {
   const [searchOpen, setSearchOpen] = useState(false);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const userId = useAuthStore((state) => state.session?.user.id);
+  const isLoading = useAuthStore((state) => state.isLoading);
+
+  useMessageSync();
 
   useLayoutEffect(() => {
     content.current?.scrollTo({ top: 0, behavior: 'instant' });
@@ -40,8 +44,8 @@ export function AppShell() {
 
   useQuery({
     queryKey: ['presence', userId],
-    queryFn: () => apiRequest<null>('/users/presence', { method: 'POST' }),
-    enabled: Boolean(userId),
+    queryFn: ({ signal }) => apiRequest<null>('/users/presence', { method: 'POST', signal }),
+    enabled: Boolean(userId) && !isLoading,
     staleTime: 120_000,
     refetchInterval: pollWithBackoff(120_000),
     retry: false,

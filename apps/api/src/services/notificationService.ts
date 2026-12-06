@@ -44,8 +44,7 @@ export const notificationService = {
   async getUnreadCount(db: Client, userId: string) {
     const { count, error } = await db
       .from('notifications')
-      .select('id', { count: 'exact' })
-      .limit(1)
+      .select('id', { count: 'exact', head: true })
       .eq('user_id', userId)
       .eq('is_read', false);
     assertDb(error);

@@ -1,18 +1,27 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
 import { Eye, EyeOff, Loader2, Check, X } from 'lucide-react';
 import { SocialSignIn } from './SocialSignIn.tsx';
 import { RegisterSchema, type RegisterInput } from '@gyanix/shared';
-import { supabase, authConfigured, isAuthNetworkError, authCallbackUrl } from '@/lib/supabase.ts';
+import {
+  supabase,
+  authConfigured,
+  isAuthNetworkError,
+  authCallbackUrl,
+  safeReturnPath,
+  saveAuthReturnTarget,
+} from '@/lib/supabase.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { cn } from '@/lib/utils.ts';
 import { useQuery } from '@tanstack/react-query';
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const nextPath = safeReturnPath(searchParams.get('next'));
   const setSession = useAuthStore((state) => state.setSession);
   const [showPassword, setShowPassword] = useState(false);
   const [usernameInput, setUsernameInput] = useState('');
@@ -102,10 +111,11 @@ export function RegisterPage() {
       if (result.session) {
         setSession(result.session);
         toast.success('Welcome to Gyanix!');
-        navigate('/dashboard', { replace: true });
+        navigate(nextPath ?? '/dashboard', { replace: true });
       } else if (result.user && Array.isArray(result.user.identities) && result.user.identities.length === 0) {
         setSignupNotice('An account with this email may already exist or is awaiting verification. Check your inbox or try signing in.');
       } else {
+        saveAuthReturnTarget(nextPath);
         setSignupNotice('Check your email and open the confirmation link in this browser.');
       }
     } catch {
@@ -127,7 +137,7 @@ export function RegisterPage() {
 
       {!authConfigured && <p className="auth-error mb-5" role="status">{import.meta.env.DEV ? 'Sign-up needs your Supabase project settings. Add the public URL and anon key to apps/web/.env and restart the frontend.' : 'Account creation is currently unavailable. Please contact the site owner.'}</p>}
 
-      <SocialSignIn disabled={isSubmitting} />
+      <SocialSignIn disabled={isSubmitting} returnTo={nextPath} />
 
       <form onSubmit={handleSubmit(handleEmailRegister)} noValidate className="space-y-4">
         {/* Display name */}
@@ -255,7 +265,10 @@ export function RegisterPage() {
 
       <p className="auth-switch mt-6 text-center text-xs text-text-muted">
         Already have an account?{' '}
-        <Link to="/login" className="text-primary hover:underline font-medium">
+        <Link
+          to={nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : '/login'}
+          className="text-primary hover:underline font-medium"
+        >
           Sign in
         </Link>
       </p>

@@ -6,7 +6,6 @@ import type { createUserClient } from '../config/supabase.js';
 import {
   normalizeLegacyMarkdown,
   roadmapLanguages,
-  type DoubtQueryInput,
   type GenerateRoadmapInput,
 } from '@gyanix/shared';
 import { assertDb, visibleRecord } from '../services/database.js';
@@ -42,37 +41,6 @@ const roadmapSchema = z
   .strict();
 
 export const aiService = {
-  async solveDoubt(input: DoubtQueryInput) {
-    const adapter = aiRegistry.getAdapter();
-    if (!(await adapter.isAvailable()))
-      throw createError('Configure an AI provider to ask about a lecture.', 503, 'AI_UNAVAILABLE');
-    try {
-      const response = await adapter.complete({
-        systemPrompt:
-          'You are a subject tutor. Explain the question clearly. A lecture title and timestamp may be provided, but you have no transcript unless supplied. Avoid making claims about unseen video content.',
-        messages: [
-          {
-            role: 'user',
-            content: JSON.stringify({
-              title: privacyFilter.sanitizeText(input.lectureTitle),
-              question: privacyFilter.sanitizeText(input.question),
-              timestampSeconds: input.timestampSeconds,
-              snippet: input.contextSnippet
-                ? privacyFilter.sanitizeText(input.contextSnippet)
-                : undefined,
-            }),
-          },
-        ],
-        temperature: 0.35,
-        maxTokens: 2400,
-      });
-      return { answer: normalizeLegacyMarkdown(response.content), model: response.model };
-    } catch (error) {
-      if (error instanceof Error && 'statusCode' in error) throw error;
-      throw createError('The AI provider could not answer right now.', 502, 'AI_RESPONSE_INVALID');
-    }
-  },
-
   async generateRoadmap(db: Client, userId: string, input: GenerateRoadmapInput) {
     const { language: lectureLanguage, outputLanguage = 'en', ...plan } = input;
     const raw = await completeJson(

@@ -4,7 +4,7 @@ import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { asyncRoute } from '../middleware/asyncRoute.js';
 import { createUserClient } from '../config/supabase.js';
 import { aiService } from '../ai/service.js';
-import { DoubtQuerySchema, GenerateRoadmapSchema } from '@gyanix/shared';
+import { GenerateRoadmapSchema } from '@gyanix/shared';
 import { assessmentsRouter } from './assessments.js';
 import { recordId } from '../services/database.js';
 import { rateLimit } from '../middleware/rateLimit.js';
@@ -18,13 +18,6 @@ const context = (req: Request) => {
 };
 const roadmapId = (req: Request) => recordId.parse(req.params['id']);
 
-aiRouter.post(
-  '/doubt',
-  rateLimit(12, 60_000),
-  asyncRoute(async (req, res) => {
-    res.json({ success: true, data: await aiService.solveDoubt(DoubtQuerySchema.parse(req.body)) });
-  }),
-);
 aiRouter.post(
   '/roadmap',
   rateLimit(4, 60_000),

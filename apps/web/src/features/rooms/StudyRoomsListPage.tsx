@@ -8,6 +8,8 @@ import { apiRequest } from '@/lib/api.ts';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
 import { Input } from '@/components/ui/Input.tsx';
+import { useAuthStore } from '@/stores/authStore.ts';
+import type { PlaybackControlMode } from '@gyanix/shared';
 
 type Room = {
   id: string;
@@ -29,11 +31,15 @@ export function StudyRoomsListPage() {
   const cache = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
   const [visibility, setVisibility] = useState('public');
+  const [controlMode, setControlMode] = useState<PlaybackControlMode>('host_only');
   const [code, setCode] = useState('');
   const [pin, setPin] = useState('');
+  const userId = useAuthStore((state) => state.session?.user.id);
+  const isAuthLoading = useAuthStore((state) => state.isLoading);
   const rooms = useQuery({
     queryKey: roomListKey,
     queryFn: ({ signal }) => apiRequest<Room[]>('/rooms', { signal }),
+    enabled: Boolean(userId) && !isAuthLoading,
     staleTime: 0,
     refetchOnWindowFocus: true,
     refetchInterval: pollWithBackoff(20_000),
@@ -67,7 +73,8 @@ export function StudyRoomsListPage() {
         pin: form.get('pin'),
         currentVideoUrl: String(form.get('video') ?? '').trim(),
         maxParticipants: Number(form.get('capacity')),
-        memberControl: form.has('allowControls'),
+        memberControl: controlMode === 'everyone',
+        playbackControlMode: controlMode,
         scheduled: at ? new Date(at).toISOString() : null,
       };
       const { id } = await apiRequest<{ id: string }>('/rooms', {
@@ -175,9 +182,18 @@ export function StudyRoomsListPage() {
             <label className="grid gap-1">
               Scheduled time <Input name="scheduled" type="datetime-local" />
             </label>
-            <label className="flex items-center gap-2 self-center">
-              <input type="checkbox" className="accent-primary" name="allowControls" /> Let
-              participants control playback
+            <label className="grid gap-1">
+              Playback control
+              <Select
+                name="playbackControlMode"
+                value={controlMode}
+                onValueChange={(value) => setControlMode(value as PlaybackControlMode)}
+                options={[
+                  { value: 'host_only', label: 'Host only' },
+                  { value: 'everyone', label: 'Everyone in room' },
+                  { value: 'locked', label: 'Locked (edit in settings)' },
+                ]}
+              />
             </label>
             {create.error && (
               <p role="alert" className="text-danger sm:col-span-2">

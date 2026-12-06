@@ -32,6 +32,9 @@ export function databaseError(error: DbError) {
       'DATABASE_SCHEMA_MISMATCH',
     );
   }
+  if (code === 'P0002') {
+    return failure('The requested record was not found.', 404, 'NOT_FOUND');
+  }
   if (code === '42501') {
     return failure('You do not have permission for this action.', 403, 'FORBIDDEN');
   }

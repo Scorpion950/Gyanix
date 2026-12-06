@@ -80,6 +80,26 @@ describe('PlaybackTimeline', () => {
     expect(unknownDurationHtml).toContain('0:12');
     expect(unknownDurationHtml).not.toContain('type="range"');
   });
+
+  it('displays locked playback notice and disables controls when host locks room playback', () => {
+    const html = renderToStaticMarkup(
+      <PlaybackTimeline
+        position={45}
+        duration={300}
+        playing={false}
+        ready
+        live={false}
+        shared
+        canControl={false}
+        locked
+        onToggle={vi.fn()}
+        onSeek={vi.fn()}
+      />,
+    );
+    expect(html).toContain('Playback locked by host');
+    expect(html).not.toContain('Play for all');
+    expect(html).toContain('disabled=""');
+  });
 });
 
 describe('seekMedia', () => {

@@ -25,6 +25,7 @@ import { ThemeToggle } from '@/components/ui/ThemeToggle.tsx';
 import { useUIStore } from '@/stores/uiStore.ts';
 import { cn } from '@/lib/utils.ts';
 import { useWorkspacePreferences } from '@/features/profile/useWorkspacePreferences.ts';
+import { useUnreadMessagesCount } from '@/features/messages/useMessageSync.ts';
 
 const navGroups = [
   {
@@ -65,6 +66,7 @@ const navGroups = [
 
 function WorkspaceNav({ collapsed = false, label }: { collapsed?: boolean; label: string }) {
   const { data } = useWorkspacePreferences();
+  const unreadMessages = useUnreadMessagesCount();
   return (
     <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label={label}>
       {navGroups.map((group) => (
@@ -73,19 +75,55 @@ function WorkspaceNav({ collapsed = false, label }: { collapsed?: boolean; label
           <ul className="space-y-0.5">
             {group.items
               .filter((item) => item.to !== '/code' || data?.playgroundEnabled)
-              .map(({ label, to, icon: Icon }) => (
-                <li key={to}>
-                  <NavLink
-                    to={to}
-                    title={collapsed ? label : undefined}
-                    aria-label={collapsed ? label : undefined}
-                    className={cn('workspace-nav-link', collapsed && 'justify-center')}
-                  >
-                    <Icon aria-hidden="true" size={18} strokeWidth={1.65} className="shrink-0" />
-                    {!collapsed && <span>{label}</span>}
-                  </NavLink>
-                </li>
-              ))}
+              .map(({ label, to, icon: Icon }) => {
+                const showUnreadDot = to === '/messages' && unreadMessages > 0;
+                return (
+                  <li key={to}>
+                    <NavLink
+                      to={to}
+                      title={
+                        collapsed
+                          ? showUnreadDot
+                            ? `${label} (${unreadMessages} unread)`
+                            : label
+                          : undefined
+                      }
+                      aria-label={
+                        showUnreadDot
+                          ? `${label}, ${unreadMessages} unread ${unreadMessages === 1 ? 'message' : 'messages'}`
+                          : collapsed
+                            ? label
+                            : undefined
+                      }
+                      className={cn(
+                        'workspace-nav-link relative',
+                        collapsed && 'justify-center',
+                      )}
+                    >
+                      <span className="relative shrink-0">
+                        <Icon aria-hidden="true" size={18} strokeWidth={1.65} />
+                        {collapsed && showUnreadDot && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-primary ring-2 ring-surface"
+                          />
+                        )}
+                      </span>
+                      {!collapsed && (
+                        <>
+                          <span className="min-w-0 flex-1 truncate">{label}</span>
+                          {showUnreadDot && (
+                            <span
+                              aria-hidden="true"
+                              className="ml-auto h-2 w-2 shrink-0 rounded-full bg-primary"
+                            />
+                          )}
+                        </>
+                      )}
+                    </NavLink>
+                  </li>
+                );
+              })}
           </ul>
         </div>
       ))}

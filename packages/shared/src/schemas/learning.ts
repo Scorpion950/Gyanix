@@ -17,7 +17,9 @@ export const CreateLearningPathSchema = z.object({
   visibility: PathVisibilitySchema.default('private'),
 });
 
-export const UpdateLearningPathSchema = CreateLearningPathSchema.partial();
+export const UpdateLearningPathSchema = CreateLearningPathSchema.partial().extend({
+  coverSource: z.enum(['auto', 'custom']).optional(),
+});
 
 export const CreateFolderSchema = z.object({
   title: z.string().trim().min(1, 'Folder title is required').max(100),

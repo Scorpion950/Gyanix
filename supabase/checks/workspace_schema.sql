@@ -40,7 +40,12 @@ WITH markers(version, file, present) AS (
       NOT has_table_privilege('anon',to_regclass('public.youtube_integration'),'SELECT'), false)),
     (27, '027_message_notifications.sql', EXISTS (
       SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.messages')
-      AND tgfoid=to_regprocedure('public.notify_conversation_message()') AND tgenabled <> 'D'))
+      AND tgfoid=to_regprocedure('public.notify_conversation_message()') AND tgenabled <> 'D')),
+    (28, '028_collaboration_polish.sql', coalesce(
+      to_regprocedure('public.update_room_settings(uuid,text,text,text,text,text,text,boolean,integer)') IS NOT NULL AND
+      to_regprocedure('public.preview_study_room(uuid)') IS NOT NULL AND
+      to_regprocedure('public.delete_community(uuid)') IS NOT NULL AND
+      EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='learning_paths' AND column_name='cover_source'), false))
 )
 SELECT file, CASE WHEN present THEN 'present' ELSE 'missing' END AS status
 FROM markers

@@ -242,7 +242,18 @@ usersRouter.get(
         .eq('user_id', user.id)
         .maybeSingle();
 
-      res.json({ success: true, data: visibleRecord(data, error, 'Profile settings') });
+      assertDb(error);
+      if (!data) {
+        const { data: created, error: createError } = await supabaseAdmin
+          .from('user_settings')
+          .upsert({ user_id: user.id }, { onConflict: 'user_id' })
+          .select('*')
+          .single();
+        res.json({ success: true, data: visibleRecord(created, createError, 'Profile settings') });
+        return;
+      }
+
+      res.json({ success: true, data });
     } catch (err) {
       next(err);
     }
@@ -312,8 +323,21 @@ usersRouter.get(
       .select('playground_enabled')
       .eq('user_id', user.id)
       .maybeSingle();
-    const settings = visibleRecord(data, error, 'Workspace preferences');
-    res.json({ success: true, data: { playgroundEnabled: settings.playground_enabled } });
+    assertDb(error);
+    if (!data) {
+      const { data: created, error: createError } = await supabaseAdmin
+        .from('user_settings')
+        .upsert({ user_id: user.id }, { onConflict: 'user_id' })
+        .select('playground_enabled')
+        .single();
+      assertDb(createError);
+      res.json({
+        success: true,
+        data: { playgroundEnabled: Boolean(created?.playground_enabled) },
+      });
+      return;
+    }
+    res.json({ success: true, data: { playgroundEnabled: Boolean(data.playground_enabled) } });
   }),
 );
 
@@ -366,30 +390,60 @@ usersRouter.get(
       .or(`user_id.eq.${user.id},target_user_id.eq.${user.id}`)
       .limit(500);
     assertDb(records.error);
-    const ids = new Set(
-      (records.data ?? [])
-        .filter(
-          (entry) =>
-            entry.status === 'friend_pending_sent' ||
-            (entry.user_id === user.id && ['blocked', 'friends'].includes(entry.status)),
-        )
-        .map((entry) => (entry.user_id === user.id ? entry.target_user_id : entry.user_id)),
-    );
+    const relMap = new Map<
+      string,
+      {
+        isFriend: boolean;
+        isFriendPendingSent: boolean;
+        isFriendPendingReceived: boolean;
+        isBlocked: boolean;
+        isBlockedBy: boolean;
+      }
+    >();
+    const ensure = (otherId: string) => {
+      let entry = relMap.get(otherId);
+      if (!entry) {
+        entry = {
+          isFriend: false,
+          isFriendPendingSent: false,
+          isFriendPendingReceived: false,
+          isBlocked: false,
+          isBlockedBy: false,
+        };
+        relMap.set(otherId, entry);
+      }
+      return entry;
+    };
+    const ids = new Set<string>();
+    for (const entry of records.data ?? []) {
+      const other = entry.user_id === user.id ? entry.target_user_id : entry.user_id;
+      const state = ensure(other);
+      if (entry.user_id === user.id) {
+        if (entry.status === 'friends') state.isFriend = true;
+        if (entry.status === 'friend_pending_sent') state.isFriendPendingSent = true;
+        if (entry.status === 'blocked') state.isBlocked = true;
+        if (['friends', 'friend_pending_sent', 'blocked'].includes(entry.status)) ids.add(other);
+      } else {
+        if (entry.status === 'friends') state.isFriend = true;
+        if (entry.status === 'friend_pending_sent') state.isFriendPendingReceived = true;
+        if (entry.status === 'blocked') state.isBlockedBy = true;
+        if (entry.status === 'friend_pending_sent') ids.add(other);
+      }
+    }
     if (!ids.size) {
       res.json({ success: true, data: [] });
       return;
     }
     const { data, error } = await supabaseAdmin
       .from('profiles')
-      .select('auth_user_id,username,display_name,avatar_url')
-      .in('auth_user_id', [...ids]);
+      .select('auth_user_id,username,display_name,avatar_url,profession')
+      .in('auth_user_id', [...ids])
+      .eq('is_active', true);
     assertDb(error);
-    const profiles = await Promise.all(
-      (data ?? []).map(async (profile) => ({
-        ...profile,
-        relationship: await socialService.getRelationshipStatus(user.id, profile.auth_user_id),
-      })),
-    );
+    const profiles = (data ?? []).map((profile) => ({
+      ...profile,
+      relationship: ensure(profile.auth_user_id),
+    }));
     res.json({ success: true, data: profiles });
   }),
 );
@@ -408,12 +462,14 @@ usersRouter.get(
           user_id: string;
           username: string;
           name: string;
+          avatar_url?: string | null;
           title: string;
           completed_at: string;
         }) => ({
           userId: row.user_id,
           username: row.username,
           name: row.name,
+          avatarUrl: row.avatar_url ?? null,
           title: row.title,
           completedAt: row.completed_at,
         }),
@@ -427,14 +483,24 @@ usersRouter.get(
   requireAuth,
   asyncRoute(async (req, res) => {
     const { user } = req as AuthenticatedRequest;
+    const columns =
+      'profile_visibility,activity_visible,learning_paths_visible,streaks_visible,allow_friend_requests,allow_messages,allow_room_invites,visibility_preferences';
     const { data, error } = await supabaseAdmin
       .from('user_settings')
-      .select(
-        'profile_visibility,activity_visible,learning_paths_visible,streaks_visible,allow_friend_requests,allow_messages,allow_room_invites,visibility_preferences',
-      )
+      .select(columns)
       .eq('user_id', user.id)
       .maybeSingle();
-    res.json({ success: true, data: visibleRecord(data, error, 'Privacy preferences') });
+    assertDb(error);
+    if (!data) {
+      const { data: created, error: createError } = await supabaseAdmin
+        .from('user_settings')
+        .upsert({ user_id: user.id }, { onConflict: 'user_id' })
+        .select(columns)
+        .single();
+      res.json({ success: true, data: visibleRecord(created, createError, 'Privacy preferences') });
+      return;
+    }
+    res.json({ success: true, data });
   }),
 );
 
@@ -494,7 +560,8 @@ usersRouter.get(
   asyncRoute(async (req, res) => {
     const { user, accessToken } = req as AuthenticatedRequest;
     const username = usernameSchema.parse(req.params['username']);
-    const { data, error } = await createUserClient(accessToken)
+    const db = createUserClient(accessToken);
+    const { data, error } = await db
       .from('profiles')
       .select(
         'id,auth_user_id,username,display_name,bio,avatar_url,profession,github_url,website_url,location,created_at,interests,career_goals,technologies_to_learn,skill_level,daily_goal_minutes,learning_style,is_active',
@@ -502,24 +569,15 @@ usersRouter.get(
       .eq('username', username)
       .maybeSingle();
     const profile = visibleRecord(data, error, 'Profile');
-    const [settings, summary] = await Promise.all([
-      supabaseAdmin
-        .from('user_settings')
-        .select('profile_visibility,activity_visible,learning_paths_visible,streaks_visible')
-        .eq('user_id', profile.auth_user_id)
-        .maybeSingle(),
-      createUserClient(accessToken).rpc('shared_profile_overview', {
-        target: profile.auth_user_id,
-      }),
-    ]);
-    assertDb(settings.error);
+    const summary = await db.rpc('shared_profile_overview', {
+      target: profile.auth_user_id,
+    });
     assertDb(summary.error);
     const { daily_goal_minutes, learning_style, ...publicFields } = profile;
     res.json({
       success: true,
       data: {
         ...publicFields,
-        privacy: settings.data,
         summary: summary.data,
         ...(profile.auth_user_id === user.id && {
           learning_preferences: {

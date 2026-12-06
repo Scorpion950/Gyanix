@@ -20,7 +20,7 @@ interface NotificationItem {
 }
 
 export function NotificationBell() {
-  const { session } = useAuthStore();
+  const { session, isLoading } = useAuthStore();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
@@ -28,8 +28,12 @@ export function NotificationBell() {
 
   const userId = session?.user.id;
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || isLoading) return;
     let active = true;
+    const invalidate = () => {
+      void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count', userId] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications-list', userId] });
+    };
     const channel = supabase
       .channel(`notification-bell:${userId}`)
       .on(
@@ -40,10 +44,17 @@ export function NotificationBell() {
           table: 'notifications',
           filter: `user_id=eq.${userId}`,
         },
-        () => {
-          void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count', userId] });
-          void queryClient.invalidateQueries({ queryKey: ['notifications-list', userId] });
+        invalidate,
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${userId}`,
         },
+        invalidate,
       )
       .subscribe((status) => {
         if (active) setRealtimeConnected(status === 'SUBSCRIBED');
@@ -52,13 +63,13 @@ export function NotificationBell() {
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [queryClient, userId]);
+  }, [isLoading, queryClient, userId]);
 
   const count = useQuery({
     queryKey: ['notifications-unread-count', userId],
     queryFn: ({ signal }) =>
       apiRequest<{ count: number }>('/notifications/unread-count', { signal }),
-    enabled: Boolean(userId),
+    enabled: Boolean(userId) && !isLoading,
     refetchInterval: pollWithBackoff(realtimeConnected ? 120_000 : 30_000),
     retry: false,
   });
@@ -67,7 +78,7 @@ export function NotificationBell() {
     queryKey: ['notifications-list', userId],
     queryFn: ({ signal }) =>
       apiRequest<{ notifications: NotificationItem[] }>('/notifications?limit=30', { signal }),
-    enabled: isOpen && Boolean(userId),
+    enabled: isOpen && Boolean(userId) && !isLoading,
   });
 
   const refresh = () => {
@@ -236,7 +247,18 @@ function NotificationRow({ item, onClick }: { item: NotificationItem; onClick: (
         />
       </div>
       <div className="flex-1 min-w-0">
-        <p className="text-xs font-medium text-text-default truncate">{item.title}</p>
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="text-xs font-medium text-text-default truncate">{item.title}</p>
+          <time
+            dateTime={item.created_at}
+            className="shrink-0 text-[11px] text-text-muted tabular-nums"
+          >
+            {new Date(item.created_at).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </time>
+        </div>
         {item.body && (
           <p className="text-xs text-text-secondary line-clamp-2 mt-0.5 leading-relaxed">
             {item.body}

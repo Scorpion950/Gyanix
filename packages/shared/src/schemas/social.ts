@@ -18,8 +18,6 @@ export const SocialActionTypeSchema = z.enum([
   'reject_friend_request',
   'cancel_friend_request',
   'unfriend',
-  'follow',
-  'unfollow',
   'block',
   'unblock',
 ]);
@@ -38,8 +36,6 @@ export interface SocialRelationshipStatus {
   isFriend: boolean;
   isFriendPendingSent: boolean;
   isFriendPendingReceived: boolean;
-  isFollowing: boolean;
-  isFollowedBy: boolean;
   isBlocked: boolean;
   isBlockedBy: boolean;
 }
@@ -48,11 +44,13 @@ export const profileVisibilityFields = [
   ['learning_progress', 'Learning progress'],
   ['current_learning', 'Current lecture'],
   ['collections', 'Shared collections'],
+  ['projects', 'Projects & portfolio'],
   ['roadmaps', 'Roadmap progress'],
   ['dsa_progress', 'DSA progress'],
   ['assessments', 'Assessment results'],
   ['friends', 'Friends list'],
   ['achievements', 'Achievements'],
+  ['communities', 'Public communities'],
   ['online_status', 'Online status'],
   ['study_activity', 'Study activity'],
 ] as const;

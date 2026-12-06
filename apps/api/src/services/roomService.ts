@@ -18,12 +18,19 @@ export const roomService = {
     return data ?? [];
   },
 
+  async previewRoom(db: Client, id: string) {
+    const { data, error } = await db.rpc('preview_study_room', { target: id });
+    assertDb(error);
+    const preview = Array.isArray(data) ? (data[0] ?? null) : data;
+    return visibleRecord(preview, null, 'Study room');
+  },
+
   async getRoom(db: Client, id: string) {
     const [details, participants] = await Promise.all([
       db
         .from('study_rooms')
         .select(
-          'id,name,topic,description,visibility,host_id,join_code,max_participants,current_video_url,current_timestamp_seconds,is_video_playing,allow_participant_control,playback_version,playback_updated_at,queue,whiteboard_data',
+          'id,name,topic,description,visibility,host_id,join_code,max_participants,current_video_url,current_timestamp_seconds,is_video_playing,allow_participant_control,playback_control_mode,playback_version,playback_updated_at,queue,whiteboard_data',
         )
         .eq('id', id)
         .eq('is_active', true)
@@ -32,17 +39,69 @@ export const roomService = {
     ]);
     const room = visibleRecord(details.data, details.error, 'Study room');
     assertDb(participants.error);
-    const people = participants.data ?? [];
-    if (!people.some((person) => person.user_id === room.host_id))
+    const seen = new Set<string>();
+    const people: Array<{ user_id: string; joined_at: string | null }> = [];
+    for (const entry of participants.data ?? []) {
+      if (!seen.has(entry.user_id)) {
+        seen.add(entry.user_id);
+        people.push(entry);
+      }
+    }
+    if (!seen.has(room.host_id)) {
       people.unshift({ user_id: room.host_id, joined_at: null });
-    const names = await this.names(people.map(({ user_id }) => user_id));
+    }
+    const meta = await this.memberProfiles(people.map(({ user_id }) => user_id));
     return {
       ...room,
-      participants: people.map((person) => ({
-        ...person,
-        name: names.get(person.user_id) ?? 'Participant',
-      })),
+      playback_control_mode:
+        room.playback_control_mode ?? (room.allow_participant_control ? 'everyone' : 'host_only'),
+      participants: people.map((person) => {
+        const profile = meta.get(person.user_id);
+        return {
+          ...person,
+          name: profile?.display_name ?? 'Participant',
+          username: profile?.username ?? null,
+          avatar_url: profile?.avatar_url ?? null,
+          online: profile?.online ?? false,
+        };
+      }),
     };
+  },
+
+  async memberProfiles(ids: string[]) {
+    const map = new Map<
+      string,
+      { display_name: string; username: string | null; avatar_url: string | null; online: boolean }
+    >();
+    if (!ids.length) return map;
+    const uniqueIds = [...new Set(ids)];
+    const [profiles, settings] = await Promise.all([
+      supabaseAdmin
+        .from('profiles')
+        .select('auth_user_id,display_name,username,avatar_url')
+        .in('auth_user_id', uniqueIds),
+      supabaseAdmin
+        .from('user_settings')
+        .select('user_id,last_seen_at')
+        .in('user_id', uniqueIds),
+    ]);
+    assertDb(profiles.error);
+    assertDb(settings.error);
+    const cutoff = Date.now() - 5 * 60_000;
+    const onlineSet = new Set(
+      (settings.data ?? [])
+        .filter((row) => row.last_seen_at && Date.parse(row.last_seen_at) > cutoff)
+        .map((row) => row.user_id as string),
+    );
+    for (const person of profiles.data ?? []) {
+      map.set(person.auth_user_id as string, {
+        display_name: person.display_name as string,
+        username: (person.username as string | null) ?? null,
+        avatar_url: (person.avatar_url as string | null) ?? null,
+        online: onlineSet.has(person.auth_user_id as string),
+      });
+    }
+    return map;
   },
 
   async names(ids: string[]) {

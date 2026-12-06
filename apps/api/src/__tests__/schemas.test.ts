@@ -9,7 +9,6 @@ import {
   SendMessageSchema,
   CreateRoomSchema,
   JoinChallengeSchema,
-  DoubtQuerySchema,
 } from '@gyanix/shared';
 
 describe('Shared Schema Validation Suite', () => {
@@ -108,15 +107,6 @@ describe('Shared Schema Validation Suite', () => {
       maxParticipants: 50,
     });
     expect(invalidRoom.success).toBe(false);
-  });
-
-  it('validates AI doubt queries with timestamp tracking', () => {
-    const validDoubt = DoubtQuerySchema.safeParse({
-      lectureTitle: 'Understanding Raft Leader Election',
-      question: 'What happens if two candidates request votes at the exact same split-second?',
-      timestampSeconds: 312,
-    });
-    expect(validDoubt.success).toBe(true);
   });
 });
 

@@ -99,6 +99,7 @@ type Props = {
         position: number;
         playing: boolean;
         canControl: boolean;
+        locked?: boolean | undefined;
         toggle: (player: YouTubePlayerHandle) => void;
         seek: (seconds: number) => void;
         join: (player: YouTubePlayerHandle) => void;
@@ -447,6 +448,7 @@ export function YouTubePlayer({
           duration={duration || durationHint}
           playing={shared?.playing ?? playing}
           canControl={interactive}
+          locked={shared?.locked}
           shared={Boolean(shared)}
           ready={ready}
           live={live}
