@@ -1,5 +1,7 @@
 # Implementation Checklist — Gyanix
 
+This historical checklist records the original implementation plan. See the [README](../README.md) for current setup and provider requirements.
+
 > Legend: ✅ Done · 🔄 In Progress · ⏳ Pending · ❌ Deferred
 
 ---

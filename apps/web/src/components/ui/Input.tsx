@@ -99,6 +99,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           <input
             ref={ref}
             id={inputId}
+            data-input-control
             type={type}
             disabled={disabled}
             required={required}

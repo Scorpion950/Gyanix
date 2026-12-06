@@ -1,13 +1,12 @@
 -- ============================================================
--- Seed Script: First Admin User & Demo Data
+-- First administrator
 -- Gyanix — Run after migrations are applied
 -- ============================================================
 -- Usage:
 --   1. Apply all migrations first.
---   2. Create the admin user through Supabase Auth UI or CLI:
---        supabase auth create --email admin@gyanix.dev --password <strong-password>
---   3. Copy the returned user UUID and replace <ADMIN_USER_UUID> below.
---   4. Run: psql <connection-string> < supabase/seed.sql
+--   2. Find the intended existing account in Supabase Authentication → Users.
+--   3. Copy its Auth user UUID into admin_uuid below.
+--   4. Run the edited script in Supabase SQL Editor as the project owner.
 -- ============================================================
 
 -- Replace this with the actual UUID from step 2

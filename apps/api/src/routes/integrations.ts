@@ -18,10 +18,20 @@ const credential = z.object({
     .regex(/^[\w-]{25,128}$/, 'Enter a valid Google Cloud API key.'),
 });
 
-integrationsRouter.use('/youtube', requireAuth, requireAdmin, (_req, res, next) => {
+integrationsRouter.use('/youtube', requireAuth, (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
+
+integrationsRouter.get(
+  '/youtube/status',
+  asyncRoute(async (_req, res) => {
+    const { connected } = await getYouTubeConnection();
+    res.json({ success: true, data: { connected } });
+  }),
+);
+
+integrationsRouter.use('/youtube', requireAdmin);
 
 integrationsRouter.get(
   '/youtube',

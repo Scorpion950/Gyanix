@@ -11,3 +11,4 @@ Thumbs.db
 coverage
 /docs/REPAIR_AND_HANDOFF.md
 /.pnpm-store/
+/.local-skills/

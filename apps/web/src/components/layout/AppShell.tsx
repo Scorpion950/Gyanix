@@ -13,7 +13,7 @@ import './workspace.css';
 
 export function AppShell() {
   const focusMode = useUIStore((state) => state.focusMode);
-  const { pathname } = useLocation();
+  const { pathname, key: locationKey } = useLocation();
   const content = useRef<HTMLElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
@@ -23,9 +23,13 @@ export function AppShell() {
     content.current?.scrollTo({ top: 0, behavior: 'instant' });
   }, [pathname]);
 
+  useLayoutEffect(() => {
+    setSearchOpen(false);
+  }, [locationKey]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.repeat && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
       }
@@ -53,11 +57,7 @@ export function AppShell() {
       <Sidebar />
 
       {/* Main area: top bar + scrollable content */}
-      <div
-        className={cn(
-          'flex min-h-0 min-w-0 flex-1 flex-col',
-        )}
-      >
+      <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col')}>
         <TopBar onSearchClick={() => setSearchOpen(true)} />
 
         <main

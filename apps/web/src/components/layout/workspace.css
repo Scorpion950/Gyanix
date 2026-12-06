@@ -59,7 +59,9 @@
 }
 
 :root[data-workspace]
-  :is(a, button, summary, select, textarea, input, [tabindex='0']):focus-visible {
+  :is(a, button, summary, select, textarea, input, [tabindex='0']):where(
+    :not([data-input-control])
+  ):focus-visible {
   outline: 2px solid hsl(var(--ring));
   outline-offset: 2px;
 }

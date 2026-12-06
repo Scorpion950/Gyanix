@@ -148,15 +148,16 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
             'hover:border-primary/50 hover:bg-surface transition-all duration-micro cursor-pointer',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
           )}
-          aria-label="Open search"
-          aria-keyshortcuts="Control+K"
+          aria-label="Search Gyanix"
+          aria-keyshortcuts="Control+K Meta+K"
         >
           <Search size={14} strokeWidth={1.5} className="shrink-0" />
-          <span className="min-w-0 truncate text-text-muted">
-            Search paths, problems, notes, roadmaps, communities...
-          </span>
-          <kbd className="ml-auto text-2xs font-mono px-1.5 py-0.5 rounded bg-background border border-border shrink-0">
-            ⌘K
+          <span className="min-w-0 truncate text-text-muted">Search Gyanix</span>
+          <kbd
+            className="ml-auto text-2xs font-mono px-1.5 py-0.5 rounded bg-background border border-border shrink-0"
+            aria-hidden="true"
+          >
+            Ctrl / ⌘ K
           </kbd>
         </button>
       </div>
@@ -210,7 +211,7 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
             'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
             'transition-colors duration-micro',
           )}
-          aria-label="Search"
+          aria-label="Search Gyanix"
         >
           <Search size={18} strokeWidth={1.5} />
         </button>
@@ -282,7 +283,7 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
             'hover:bg-primary/20 transition-colors duration-micro',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
           )}
-          aria-label="View your profile"
+          aria-label="Profile & Settings"
           title="Profile & Settings"
         >
           {session?.user.email?.[0]?.toUpperCase() ?? 'U'}

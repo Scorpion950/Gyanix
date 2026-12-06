@@ -27,7 +27,7 @@ describe('application YouTube connection', () => {
     vi.unstubAllEnvs();
   });
 
-  function mockDatabase() {
+  function mockDatabase(roleError: { code: string } | null = null) {
     let row: { encrypted_key: string | null; updated_at: string } | null = null;
     const write = vi.fn(async (value: NonNullable<typeof row>) => {
       row = value;
@@ -44,7 +44,7 @@ describe('application YouTube connection', () => {
           },
           maybeSingle: async () => ({
             data: id === 'test-admin' ? { role: 'admin' } : null,
-            error: null,
+            error: roleError,
           }),
         };
         return query;
@@ -74,6 +74,29 @@ describe('application YouTube connection', () => {
         ).status,
       ).toBe(403);
     }
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('shares only the connection flag with signed-in students', async () => {
+    vi.stubEnv('YOUTUBE_API_KEY', 'synthetic_provider_key');
+    const write = mockDatabase();
+    expect((await fetch(endpoint + '/status')).status).toBe(401);
+    const response = await fetch(endpoint + '/status', {
+      headers: { Authorization: 'Bearer ' + testToken('test-member') },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toEqual({ success: true, data: { connected: true } });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a failed role lookup from a missing role', async () => {
+    const write = mockDatabase({ code: '42501' });
+    const response = await fetch(endpoint, {
+      headers: { Authorization: 'Bearer ' + testToken('test-admin') },
+    });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: 'ADMIN_LOOKUP_FAILED' } });
     expect(write).not.toHaveBeenCalled();
   });
 

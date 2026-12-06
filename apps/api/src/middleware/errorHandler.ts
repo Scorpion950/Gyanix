@@ -77,6 +77,7 @@ export function errorHandler(err: any, req: Request, res: Response, _next: NextF
     'DATABASE_CONFIGURATION',
     'DATABASE_TIMEOUT',
     'AUTH_UNAVAILABLE',
+    'ADMIN_LOOKUP_FAILED',
     'RUNNER_UNAVAILABLE',
     'RUNNER_BUSY',
   ];

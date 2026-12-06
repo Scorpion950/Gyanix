@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId } from 'react';
+import { Input } from '@/components/ui/Input.tsx';
 import { Modal } from '@/components/ui/Modal.tsx';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -10,12 +11,11 @@ import {
   Loader2,
   Sparkles,
   FolderKanban,
-  ArrowRight,
 } from 'lucide-react';
 import { apiRequest } from '@/lib/api.ts';
 
 interface SearchResult {
-  type: 'path' | 'problem' | 'note' | 'community' | 'user' | 'roadmap';
+  type: 'path' | 'lecture' | 'problem' | 'note' | 'community' | 'user' | 'roadmap' | 'project';
   id: string;
   title: string;
   subtitle: string;
@@ -34,6 +34,8 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const resultsId = useId();
+  const activeId = results[selectedIndex] ? `${resultsId}-${selectedIndex}` : undefined;
   // Debounced search
   useEffect(() => {
     if (!isOpen || query.trim().length < 2) {
@@ -46,9 +48,8 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
     const controller = new AbortController();
     setLoading(true);
     setResults([]);
+    setSearchError('');
     const timer = setTimeout(async () => {
-      setLoading(true);
-      setSearchError('');
       try {
         const matches = await apiRequest<SearchResult[]>(
           `/search?q=${encodeURIComponent(query.trim())}`,
@@ -73,23 +74,35 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
     };
   }, [isOpen, query]);
 
+  function moveSelection(index: number) {
+    const next = Math.max(0, Math.min(index, results.length - 1));
+    setSelectedIndex(next);
+    document.getElementById(`${resultsId}-${next}`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function openResult(url: string) {
+    onClose();
+    navigate(url);
+  }
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || !results.length) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIndex((prev) => (prev < results.length - 1 ? prev + 1 : prev));
+      moveSelection(selectedIndex + 1);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setSelectedIndex((prev) => (prev > 0 ? prev - 1 : 0));
+      moveSelection(selectedIndex - 1);
     } else if (e.key === 'Enter' && results[selectedIndex]) {
       e.preventDefault();
-      navigate(results[selectedIndex].url);
-      onClose();
+      openResult(results[selectedIndex].url);
     }
   };
 
   const getIcon = (type: string) => {
     switch (type) {
       case 'path':
+      case 'lecture':
         return <BookOpen className="w-4 h-4 text-primary" />;
       case 'problem':
         return <Code2 className="w-4 h-4 text-[#EA580C] dark:text-[#FB923C]" />;
@@ -108,13 +121,13 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
   };
 
   const scopePills = [
-    { label: 'Paths & Lectures', query: 'Path', url: '/learning' },
-    { label: 'Problems', query: 'Problem', url: '/practice' },
-    { label: 'Notes', query: 'Note', url: '/notes' },
-    { label: 'AI Roadmaps', query: 'Roadmap', url: '/roadmaps' },
-    { label: 'Communities', query: 'Community', url: '/communities' },
-    { label: 'Projects', query: 'Project', url: '/projects' },
-    { label: 'Users', query: 'User', url: '/communities' },
+    { label: 'Paths & Lectures', url: '/learning' },
+    { label: 'Problems', url: '/practice' },
+    { label: 'Notes', url: '/notes' },
+    { label: 'AI Roadmaps', url: '/roadmaps' },
+    { label: 'Communities', url: '/communities' },
+    { label: 'Projects', url: '/projects' },
+    { label: 'Users', url: '/friends' },
   ];
 
   const quickRecommendations = [
@@ -134,7 +147,7 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
     },
     {
       title: 'Notes Library & Code Snippets',
-      subtitle: 'Access your auto-saved markdown notes, lecture thoughts, and snippets',
+      subtitle: 'Find saved notes and pick up your current draft',
       icon: <FileText className="w-4 h-4 text-emerald-400" />,
       url: '/notes',
       badge: 'Notes',
@@ -163,50 +176,64 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
   ];
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Search Gyanix" maxWidth="max-w-2xl">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Search Gyanix"
+      maxWidth="max-w-2xl"
+      className="overflow-hidden"
+      overlayClassName="bg-black/35 backdrop-blur-sm"
+    >
       <div className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-modal border border-border bg-surface-raised shadow-popover">
-        {/* Search Input Bar (Rounded Pill Container) */}
-        <div className="p-4 border-b border-border/60">
-          <div className="flex items-center gap-3 px-4 py-2.5 rounded-full border border-border/80 bg-surface focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 transition-all">
-            <Search className="w-4 h-4 text-text-muted shrink-0" />
-            <input
-              aria-label="Search Gyanix"
-              data-initial-focus
-              type="text"
-              placeholder="Search learning paths, problems, notes, roadmaps, communities, projects, users..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className="w-full bg-transparent text-sm text-text border-none outline-none focus:outline-none focus:ring-0 placeholder:text-text-muted"
-            />
-            {loading && (
-              <Loader2
-                className="size-4 shrink-0 animate-spin text-primary"
-                aria-label="Searching"
-              />
-            )}
-            <button
-              onClick={onClose}
-              className="px-2 py-0.5 rounded-full text-2xs font-mono border border-border bg-surface-subtle text-text-muted hover:text-text-default hover:bg-surface transition-colors cursor-pointer shrink-0"
-              aria-label="Close search"
-              title="Press Escape to close"
-            >
-              ESC
-            </button>
-          </div>
+        <div className="flex shrink-0 items-center gap-2 border-b border-border p-3 sm:p-4">
+          <Input
+            aria-label="Search your workspace"
+            data-initial-focus
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls={resultsId}
+            aria-expanded={results.length > 0}
+            aria-activedescendant={activeId}
+            autoComplete="off"
+            maxLength={100}
+            leftIcon={<Search size={16} />}
+            rightIcon={
+              loading ? <Loader2 size={16} className="animate-spin text-primary" /> : undefined
+            }
+            className="rounded-full"
+            placeholder="Search your workspace…"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setResults([]);
+              setSelectedIndex(0);
+            }}
+            onKeyDown={handleKeyDown}
+          />
+          {loading && (
+            <span role="status" className="sr-only">
+              Searching…
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-10 shrink-0 rounded-control border border-border bg-surface-subtle px-2 text-xs font-mono text-text-muted transition-colors hover:text-text-default"
+            aria-label="Close search"
+            title="Press Escape to close"
+          >
+            ESC
+          </button>
         </div>
 
         {/* Quick Clickable Scope Pills */}
         <div className="px-4 py-2 border-b border-border/50 bg-surface flex flex-wrap items-center gap-1.5 text-2xs text-text-muted">
-          <span className="font-semibold text-text-secondary mr-1">Search across:</span>
+          <span className="mr-1 font-semibold text-text-secondary">Browse</span>
           {scopePills.map((pill) => (
             <button
               key={pill.label}
               type="button"
-              onClick={() => {
-                navigate(pill.url);
-                onClose();
-              }}
+              onClick={() => openResult(pill.url)}
               className="px-2.5 py-0.5 rounded-full bg-surface-subtle border border-border/70 text-text-secondary hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-all cursor-pointer font-medium active:scale-95"
               title={`Jump to ${pill.label}`}
             >
@@ -216,16 +243,15 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
         </div>
 
         {/* Results List */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
           {searchError && (
             <div className="p-5 text-center text-xs text-danger" role="alert">
               {searchError}
             </div>
           )}
           {query.trim().length >= 2 && results.length === 0 && !loading && !searchError && (
-            <div className="p-8 text-center text-xs text-text-muted">
-              No matching learning resources found for "{query}". Try a different keyword or click
-              one of the pills above.
+            <div role="status" className="break-words p-6 text-center text-sm text-text-muted">
+              No results for “{query.trim()}”.
             </div>
           )}
 
@@ -236,10 +262,7 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
                   <button
                     key={rec.title}
                     type="button"
-                    onClick={() => {
-                      navigate(rec.url);
-                      onClose();
-                    }}
+                    onClick={() => openResult(rec.url)}
                     className="flex items-start gap-3 p-2.5 rounded-xl border border-border/60 bg-surface hover:bg-surface-subtle hover:border-primary/40 text-left transition-all cursor-pointer group"
                   >
                     <div className="w-8 h-8 rounded-lg bg-surface-subtle border border-border flex items-center justify-center shrink-0 mt-0.5 group-hover:scale-105 transition-transform">
@@ -264,37 +287,44 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
             </div>
           )}
 
-          {results.map((res, idx) => (
-            <button
-              key={`${res.type}-${res.id}`}
-              onClick={() => {
-                navigate(res.url);
-                onClose();
-              }}
-              onMouseEnter={() => setSelectedIndex(idx)}
-              className={`w-full text-left p-3 rounded-xl flex items-center justify-between text-xs transition-colors cursor-pointer ${
-                selectedIndex === idx
-                  ? 'bg-primary/10 text-primary border border-primary/20'
-                  : 'hover:bg-surface-subtle text-text'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-surface border border-border flex items-center justify-center shrink-0">
+          <div
+            id={resultsId}
+            role="listbox"
+            aria-label="Search results"
+            hidden={!results.length}
+            className="grid gap-1 sm:grid-cols-2"
+          >
+            {results.map((res, idx) => (
+              <button
+                type="button"
+                key={`${res.type}-${res.id}`}
+                id={`${resultsId}-${idx}`}
+                role="option"
+                aria-selected={selectedIndex === idx}
+                tabIndex={-1}
+                onClick={() => openResult(res.url)}
+                onMouseMove={() => setSelectedIndex(idx)}
+                className={`flex w-full min-w-0 items-center gap-2 rounded-control border p-2.5 text-left text-sm transition-colors ${
+                  selectedIndex === idx
+                    ? 'bg-primary/10 text-primary border border-primary/20'
+                    : 'border-transparent hover:bg-surface-subtle text-text-default'
+                }`}
+              >
+                <div
+                  className="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-surface"
+                  aria-hidden="true"
+                >
                   {getIcon(res.type)}
                 </div>
-                <div className="min-w-0">
-                  <span className="font-bold block truncate text-text">{res.title}</span>
-                  <span className="text-[11px] text-text-secondary block truncate">
-                    {res.subtitle}
+                <div className="min-w-0 break-words">
+                  <span className="block font-semibold text-text-default">{res.title}</span>
+                  <span className="block text-xs text-text-secondary">
+                    {res.subtitle || res.type}
                   </span>
                 </div>
-              </div>
-
-              <span className="text-[10px] uppercase font-mono tracking-wider text-text-muted ml-2 shrink-0">
-                {res.type}
-              </span>
-            </button>
-          ))}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Keyboard Footer */}

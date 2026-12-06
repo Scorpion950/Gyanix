@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
+import { useAuthStore } from '@/stores/authStore.ts';
 
 type Connection = {
   connected: boolean;
@@ -14,13 +15,24 @@ type Connection = {
   canSave: boolean;
 };
 const endpoint = '/integrations/youtube';
-const connectionQuery = ['youtube-integration'];
-
 export function IntegrationsPage() {
+  const userId = useAuthStore((state) => state.session?.user.id);
   const cache = useQueryClient();
+  const connectionQuery = ['youtube-integration', userId];
+  const statusQuery = ['youtube-connection-status', userId];
   const connection = useQuery({
     queryKey: connectionQuery,
     queryFn: ({ signal }) => apiRequest<Connection>(endpoint, { signal }),
+    retry: false,
+  });
+  const unauthorized =
+    connection.error instanceof ApiError &&
+    connection.error.status === 403 &&
+    connection.error.code === 'FORBIDDEN';
+  const studentStatus = useQuery({
+    queryKey: statusQuery,
+    queryFn: ({ signal }) => apiRequest<{ connected: boolean }>(`${endpoint}/status`, { signal }),
+    enabled: unauthorized,
     retry: false,
   });
   const [replace, setReplace] = useState(false);
@@ -42,8 +54,10 @@ export function IntegrationsPage() {
         method,
         ...(key && { body: JSON.stringify({ key }) }),
       });
+      if (useAuthStore.getState().session?.user.id !== userId) return;
       await cache.cancelQueries({ queryKey: connectionQuery });
       cache.setQueryData(connectionQuery, status);
+      cache.setQueryData(statusQuery, { connected: status.connected });
       void cache.invalidateQueries({ queryKey: ['roadmap-videos'] });
       setReplace(false);
       setVisible(false);
@@ -63,8 +77,7 @@ export function IntegrationsPage() {
     if (typeof key === 'string' && key.trim()) void update('PUT', key.trim());
   }
 
-  const status = connection.data;
-  const unauthorized = connection.error instanceof ApiError && connection.error.status === 403;
+  const status = connection.isSuccess ? connection.data : undefined;
 
   return (
     <div className="workspace-page">
@@ -80,25 +93,56 @@ export function IntegrationsPage() {
           </p>
         </div>
       </header>
-      <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
+      <div className="grid w-full min-w-0 max-w-3xl gap-4">
         <Card className="space-y-4 p-4 sm:p-6">
           <h2 className="flex items-center gap-2 text-lg font-semibold">
             <Video size={22} className="text-primary" /> YouTube
           </h2>
           {connection.isPending && (
             <p role="status" className="text-text-secondary">
-              Checking connection…
+              Checking administrator access…
             </p>
           )}
           {unauthorized && (
-            <p className="text-text-secondary">
-              An application administrator manages the shared YouTube connection.
-            </p>
+            <>
+              {studentStatus.data ? (
+                <p
+                  className={
+                    studentStatus.data.connected ? 'font-medium text-success' : 'font-medium'
+                  }
+                >
+                  {studentStatus.data.connected ? 'Connected' : 'Disconnected'}
+                </p>
+              ) : studentStatus.isError ? (
+                <div className="space-y-2">
+                  <p role="alert" className="text-danger">
+                    YouTube connection status is unavailable.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void studentStatus.refetch()}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              ) : (
+                <p role="status" className="text-text-secondary">
+                  Checking connection…
+                </p>
+              )}
+              <p className="text-text-secondary">
+                A Gyanix administrator manages the shared YouTube connection.
+              </p>
+            </>
           )}
           {connection.error && !unauthorized && (
             <div className="space-y-2">
               <p role="alert" className="text-danger">
-                {connection.error.message}
+                {connection.error instanceof ApiError &&
+                connection.error.code === 'DATABASE_SCHEMA_MISMATCH'
+                  ? 'YouTube setup is unavailable. Check that Supabase migration 026 is applied.'
+                  : connection.error.message}
               </p>
               <Button variant="secondary" size="sm" onClick={() => void connection.refetch()}>
                 Try again
@@ -120,7 +164,7 @@ export function IntegrationsPage() {
               </p>
               {!status.canSave && (
                 <p className="text-text-secondary">
-                  Set the API server’s encryption secret to enable key updates.
+                  Set ENCRYPTION_KEY on the API server to enable key updates.
                 </p>
               )}
               {status.connected && !replace && (
@@ -208,63 +252,70 @@ export function IntegrationsPage() {
             </>
           )}
         </Card>
-        <Card className="space-y-3 p-4 sm:p-6">
-          <h2 className="text-lg font-semibold">How to get a YouTube API key</h2>
-          <ol className="list-decimal space-y-2 pl-5 text-text-secondary">
-            <li>
-              Open the{' '}
+        {status?.canSave && (
+          <Card className="space-y-3 p-4 sm:p-6">
+            <h2 className="text-lg font-semibold">How to get a YouTube API key</h2>
+            <ol className="list-decimal space-y-2 pl-5 text-text-secondary">
+              <li>
+                Open the{' '}
+                <a
+                  className="text-primary underline"
+                  href="https://console.cloud.google.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Google Cloud console
+                </a>
+                .
+              </li>
+              <li>Select or create the authorized Gyanix Google Cloud project.</li>
+              <li>
+                In <strong>APIs &amp; Services → Library</strong>, enable{' '}
+                <strong>YouTube Data API v3</strong>.
+              </li>
+              <li>
+                In <strong>APIs &amp; Services → Credentials</strong>, choose{' '}
+                <strong>Create credentials → API key</strong>.
+              </li>
+              <li>
+                <a
+                  className="text-primary underline"
+                  href="https://cloud.google.com/api-keys/docs/add-restrictions-api-keys"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Restrict the key
+                </a>{' '}
+                to YouTube Data API v3.
+              </li>
+              <li>
+                {status.connected ? (
+                  <>
+                    Choose <strong>Replace key</strong>, paste the key, then choose{' '}
+                    <strong>Validate and replace</strong>.
+                  </>
+                ) : (
+                  <>
+                    Paste the key into the YouTube card above and choose{' '}
+                    <strong>Validate and connect</strong>.
+                  </>
+                )}
+              </li>
+            </ol>
+            <p className="text-text-secondary">
+              YouTube API quota is shared across the project. If it runs out, check usage and limits
+              in the Cloud console.{' '}
               <a
                 className="text-primary underline"
-                href="https://console.cloud.google.com/"
+                href="https://developers.google.com/youtube/data/getting-started#quota"
                 target="_blank"
                 rel="noreferrer"
               >
-                Google Cloud console
+                YouTube quota documentation
               </a>
-              .
-            </li>
-            <li>Select or create the authorized Gyanix Google Cloud project.</li>
-            <li>
-              Open <strong>APIs &amp; Services → Library</strong>.
-            </li>
-            <li>
-              Enable <strong>YouTube Data API v3</strong>.
-            </li>
-            <li>
-              Open <strong>APIs &amp; Services → Credentials</strong>.
-            </li>
-            <li>
-              Choose <strong>Create credentials → API key</strong>.
-            </li>
-            <li>
-              <a
-                className="text-primary underline"
-                href="https://cloud.google.com/api-keys/docs/add-restrictions-api-keys"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Restrict the key
-              </a>{' '}
-              to YouTube Data API v3.
-            </li>
-            <li>
-              Copy the key and choose <strong>Validate and connect</strong> in Gyanix.
-            </li>
-          </ol>
-          <p className="text-text-secondary">
-            YouTube API quota is shared across the project. Check usage and limits in the Cloud
-            console, and review your Google Cloud billing settings for any charges associated with
-            your services.{' '}
-            <a
-              className="text-primary underline"
-              href="https://developers.google.com/youtube/data/getting-started#quota"
-              target="_blank"
-              rel="noreferrer"
-            >
-              YouTube quota documentation
-            </a>
-          </p>
-        </Card>
+            </p>
+          </Card>
+        )}
       </div>
       {confirm && (
         <ConfirmDialog

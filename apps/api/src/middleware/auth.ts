@@ -101,24 +101,33 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
  */
 export async function requireAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authReq = req as AuthenticatedRequest;
-  const { data: roleRow, error } = await supabaseAdmin
-    .from('roles')
-    .select('role')
-    .eq('user_id', authReq.user.id)
-    .eq('role', 'admin')
-    .maybeSingle();
   try {
-    assertDb(error);
-  } catch (failure) {
-    next(failure);
-    return;
-  }
+    const { data: roleRow, error } = await supabaseAdmin
+      .from('roles')
+      .select('role')
+      .eq('user_id', authReq.user.id)
+      .eq('role', 'admin')
+      .maybeSingle();
+    if (error) {
+      const failure = createError(
+        'Could not verify administrator access.',
+        503,
+        'ADMIN_LOOKUP_FAILED',
+      );
+      failure.databaseCode = error.code;
+      next(failure);
+      return;
+    }
 
-  if (!roleRow) {
-    res.status(403).json({
-      success: false,
-      error: { code: 'FORBIDDEN', message: 'Administrator access required' },
-    });
+    if (!roleRow) {
+      res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Administrator access required' },
+      });
+      return;
+    }
+  } catch {
+    next(createError('Could not verify administrator access.', 503, 'ADMIN_LOOKUP_FAILED'));
     return;
   }
 
