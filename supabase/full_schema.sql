@@ -26,6 +26,7 @@
 --   024_workspace_followup.sql
 --   025_data_api_access.sql
 --   026_youtube_integration.sql
+--   027_message_notifications.sql
 -- Run this complete file once or use the individual migrations. The two paths are alternatives.
 -- No demo seed is included. All schema changes and profile backfill commit together.
 
@@ -54,7 +55,7 @@ BEGIN
     WHERE typnamespace = 'public'::regnamespace AND typname IN ('achievement_tier', 'audit_action_type', 'lecture_status_type', 'note_priority', 'notification_type', 'path_visibility_type', 'profile_visibility', 'relationship_status', 'user_role')
     UNION
     SELECT format('public.%I (function)', proname) FROM pg_proc
-    WHERE pronamespace = 'public'::regnamespace AND proname IN ('add_community', 'are_friends', 'can_access_conversation', 'can_view_collection', 'can_view_profile', 'can_view_profile_detail', 'challenge_progress', 'change_relationship', 'collection_add_videos', 'collection_duplicate', 'collection_move_lecture', 'collection_reorder', 'community_role', 'conversation_overview', 'convert_roadmap', 'create_study_room', 'discover_study_rooms', 'get_admin_kpi_summary', 'handle_new_user', 'handle_new_user_settings', 'invite_to_study_room', 'is_blocked', 'join_study_room', 'keep_post_vote_identity', 'leave_study_room', 'log_challenge_day', 'manage_community_member', 'moderate_community_post', 'my_collection_progress', 'open_direct_conversation', 'open_group_conversation', 'recent_friend_learning', 'record_learning_time', 'record_practice_entry', 'register_challenge', 'room_member', 'save_lecture_progress', 'save_room_whiteboard', 'search_personal_notes', 'send_conversation_message', 'set_community_membership', 'set_updated_at', 'shared_profile_overview', 'update_room_playback', 'update_social_counts')
+    WHERE pronamespace = 'public'::regnamespace AND proname IN ('add_community', 'are_friends', 'can_access_conversation', 'can_view_collection', 'can_view_profile', 'can_view_profile_detail', 'challenge_progress', 'change_relationship', 'collection_add_videos', 'collection_duplicate', 'collection_move_lecture', 'collection_reorder', 'community_role', 'conversation_overview', 'convert_roadmap', 'create_study_room', 'discover_study_rooms', 'get_admin_kpi_summary', 'handle_new_user', 'handle_new_user_settings', 'invite_to_study_room', 'is_blocked', 'join_study_room', 'keep_post_vote_identity', 'leave_study_room', 'log_challenge_day', 'manage_community_member', 'moderate_community_post', 'my_collection_progress', 'notify_conversation_message', 'open_direct_conversation', 'open_group_conversation', 'recent_friend_learning', 'record_learning_time', 'record_practice_entry', 'register_challenge', 'room_member', 'save_lecture_progress', 'save_room_whiteboard', 'search_personal_notes', 'send_conversation_message', 'set_community_membership', 'set_updated_at', 'shared_profile_overview', 'update_room_playback', 'update_social_counts')
     UNION
     SELECT format('auth.users trigger %I', tgname) FROM pg_trigger
     WHERE tgrelid = 'auth.users'::regclass AND tgname IN ('on_auth_user_created', 'on_auth_user_created_settings')
@@ -2989,6 +2990,35 @@ REVOKE ALL ON TABLE public.youtube_integration FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.youtube_integration TO service_role;
 
 NOTIFY pgrst, 'reload schema';
+
+-- Migration 027_message_notifications.sql
+
+CREATE FUNCTION public.notify_conversation_message()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  INSERT INTO public.notifications (user_id, type, title, action_url, metadata)
+  SELECT participant.user_id,
+    'new_message',
+    'New message',
+    '/messages?conversation=' || NEW.conversation_id::text,
+    jsonb_build_object('conversationId', NEW.conversation_id, 'messageId', NEW.id)
+  FROM public.conversation_participants participant
+  WHERE participant.conversation_id = NEW.conversation_id
+    AND participant.user_id <> NEW.sender_id;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.notify_conversation_message() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.notify_conversation_message() TO service_role;
+
+-- An idempotent send only inserts a message on its first successful request.
+CREATE TRIGGER notify_conversation_message
+AFTER INSERT ON public.messages
+FOR EACH ROW EXECUTE FUNCTION public.notify_conversation_message();
 
 DO $verify$
 BEGIN

@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
 
 export default defineConfig(({ mode }) => {
-  if (process.env['VERCEL_ENV'] === 'production') {
+  if (['preview', 'production'].includes(process.env['VERCEL_ENV'] ?? '')) {
     const settings = loadEnv(mode, process.cwd());
     for (const name of ['VITE_SUPABASE_URL', 'VITE_API_URL']) {
       let url: URL;

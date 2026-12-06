@@ -11,6 +11,15 @@ describe('Markdown', () => {
     expect(html).toContain('<p>Return <strong>both</strong> indices.</p>');
   });
 
+  it('recovers escaped assistant lists without changing code', () => {
+    const source = '**Steps**\\n- Read `"\\n"`\\n- Evaluate `a * b`';
+    const html = renderToStaticMarkup(<Markdown text={normalizeLegacyMarkdown(source)} />);
+    expect(html).toMatch(
+      /<strong>Steps<\/strong>[\s\S]*<ul>[\s\S]*<li>Read <code>&quot;\\n&quot;<\/code>/,
+    );
+    expect(html).toContain('<li>Evaluate <code>a * b</code></li>');
+  });
+
   it('retains escapes in code and mathematical expressions', () => {
     const fenced = 'Example\n\n```js\nconst text = "\\n\\n";\n```';
     expect(normalizeLegacyMarkdown(fenced)).toBe(fenced);

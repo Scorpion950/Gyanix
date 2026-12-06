@@ -1,26 +1,26 @@
 :root[data-workspace] {
-  --background: 220 12% 95%;
+  --background: 220 12% 95.098%;
   --surface: 0 0% 100%;
-  --surface-raised: 220 20% 98%;
-  --surface-subtle: 220 18% 97%;
-  --surface-sidebar: 220 20% 98.5%;
-  --border: 220 12% 89%;
-  --text: 225 6% 13%;
-  --text-secondary: 218 5% 39%;
-  --text-muted: 218 6% 42%;
+  --surface-subtle: 220 20% 97.059%;
+  --surface-raised: var(--surface-subtle);
+  --surface-sidebar: var(--surface-subtle);
+  --border: 220 11.538% 89.804%;
+  --text: 225 5.882% 13.333%;
+  --text-secondary: 218.182 5.164% 41.765%;
+  --text-muted: var(--text-secondary);
   --shadow-workspace-card: 0 1px 2px rgb(22 26 34 / 0.035), 0 4px 16px rgb(22 26 34 / 0.035);
 }
 
 :root[data-workspace].dark {
-  --background: 225 5% 15%;
-  --surface: 220 6% 20%;
-  --surface-raised: 220 5% 23%;
-  --surface-subtle: 222 5% 23%;
-  --surface-sidebar: 220 6% 18%;
-  --border: 225 6% 27%;
-  --text: 220 12% 95%;
-  --text-secondary: 224 8% 74%;
-  --text-muted: 224 8% 70%;
+  --background: 225 5.128% 15.294%;
+  --surface: 220 5.882% 20%;
+  --surface-raised: 220 5.172% 22.745%;
+  --surface-subtle: var(--surface-raised);
+  --surface-sidebar: 216 5.495% 17.843%;
+  --border: 225 5.797% 27.059%;
+  --text: 220 13.043% 95.49%;
+  --text-secondary: 223.636 8.029% 73.137%;
+  --text-muted: var(--text-secondary);
   --primary-foreground: 225 6% 12%;
   --danger-foreground: 225 6% 12%;
   --shadow-workspace-card: 0 1px 2px rgb(12 14 18 / 0.13);
@@ -237,16 +237,15 @@
 
 .roadmap-phase-trigger {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.65rem;
   width: 100%;
   border-radius: var(--radius-card);
-  padding: 0.8rem 1rem;
+  padding: 0.65rem 0.75rem;
   text-align: start;
 }
 .roadmap-phase-trigger > svg:last-child {
-  grid-column: 3;
   color: hsl(var(--text-secondary));
 }
 .roadmap-phase-trigger:hover {

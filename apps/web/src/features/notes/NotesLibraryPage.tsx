@@ -352,7 +352,7 @@ export function NotesLibraryPage() {
                   onClick={() => update({ important: !draft.important })}
                 >
                   <Star size={16} fill={draft.important ? 'currentColor' : 'none'} />{' '}
-                  {draft.important ? 'Important' : 'Regular'}
+                  Importance
                 </Button>
                 <Button
                   type="button"

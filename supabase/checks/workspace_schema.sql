@@ -37,7 +37,10 @@ WITH markers(version, file, present) AS (
     (26, '026_youtube_integration.sql', coalesce(
       has_table_privilege('service_role',to_regclass('public.youtube_integration'),'SELECT') AND
       NOT has_table_privilege('authenticated',to_regclass('public.youtube_integration'),'SELECT') AND
-      NOT has_table_privilege('anon',to_regclass('public.youtube_integration'),'SELECT'), false))
+      NOT has_table_privilege('anon',to_regclass('public.youtube_integration'),'SELECT'), false)),
+    (27, '027_message_notifications.sql', EXISTS (
+      SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.messages')
+      AND tgfoid=to_regprocedure('public.notify_conversation_message()') AND tgenabled <> 'D'))
 )
 SELECT file, CASE WHEN present THEN 'present' ELSE 'missing' END AS status
 FROM markers

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, ChevronDown, Plus, Trash2, Video } from 'lucide-react';
@@ -54,6 +54,7 @@ export function RoadmapGeneratorView() {
     queryFn: ({ signal }) => apiRequest<Roadmap[]>('/ai/roadmaps', { signal }),
   });
   const [toDelete, setToDelete] = useState<Roadmap | null>(null);
+  const deleting = useRef(false);
   const activeId = params.get('id');
   const roadmap = all.data?.find((entry) => entry.id === activeId) ?? all.data?.[0];
   const create = useMutation({
@@ -80,11 +81,14 @@ export function RoadmapGeneratorView() {
       if (roadmap?.id === id)
         setParams(remaining?.[0] ? { id: remaining[0].id } : {}, { replace: true });
       cache.removeQueries({ queryKey: ['roadmap-videos', id] });
-      cache.setQueryData<Roadmap[]>(['overview-roadmaps'], (list) =>
+      cache.setQueriesData<Roadmap[]>({ queryKey: ['overview-roadmaps'] }, (list) =>
         list?.filter((item) => item.id !== id),
       );
       void cache.invalidateQueries({ queryKey: ['overview-roadmaps'] });
       setToDelete(null);
+    },
+    onSettled: () => {
+      deleting.current = false;
     },
   });
 
@@ -310,7 +314,9 @@ export function RoadmapGeneratorView() {
           action="Delete roadmap"
           onClose={() => setToDelete(null)}
           onConfirm={() => {
-            if (!remove.isPending) remove.mutate(toDelete.id);
+            if (deleting.current) return;
+            deleting.current = true;
+            remove.mutate(toDelete.id);
           }}
           pending={remove.isPending}
           error={remove.error?.message}
@@ -327,11 +333,18 @@ function RoadmapDetail({ roadmap, onRegenerate }: { roadmap: Roadmap; onRegenera
   const [name, setName] = useState(roadmap.topic);
   const endpoint = `/ai/roadmaps/${roadmap.id}`;
   const done = roadmap.completed_stages ?? [];
-  const [openPhase, setOpenPhase] = useState(
-    () =>
-      roadmap.stages.find((stage) => !done.includes(stage.stageNumber))?.stageNumber ??
-      roadmap.stages[0]?.stageNumber,
-  );
+  const [openPhases, setOpenPhases] = useState(() => {
+    const first = roadmap.stages.find((stage) => !done.includes(stage.stageNumber));
+    return new Set(first ? [first.stageNumber] : []);
+  });
+  function togglePhase(number: number) {
+    setOpenPhases((current) => {
+      const next = new Set(current);
+      if (next.has(number)) next.delete(number);
+      else next.add(number);
+      return next;
+    });
+  }
   const update = useMutation({
     mutationFn: (input: { topic?: string; completed?: number[] }) =>
       apiRequest<Roadmap>(endpoint, { method: 'PATCH', body: JSON.stringify(input) }),
@@ -433,33 +446,49 @@ function RoadmapDetail({ roadmap, onRegenerate }: { roadmap: Roadmap; onRegenera
       </Card>
       {roadmap.stages.map((phase) => {
         const completed = done.includes(phase.stageNumber);
-        const expanded = openPhase === phase.stageNumber;
+        const expanded = openPhases.has(phase.stageNumber);
         const panel = 'phase-' + roadmap.id + '-' + phase.stageNumber;
         return (
           <Card key={phase.stageNumber} className="min-w-0">
-            <h3>
-              <button
-                type="button"
-                className="roadmap-phase-trigger"
-                aria-expanded={expanded}
-                aria-controls={panel}
-                onClick={() => setOpenPhase(expanded ? undefined : phase.stageNumber)}
+            <div className="flex flex-wrap items-center gap-2 px-4 py-3 sm:px-5">
+              <h3 className="min-w-[min(100%,14rem)] flex-1">
+                <button
+                  type="button"
+                  className="roadmap-phase-trigger"
+                  aria-expanded={expanded}
+                  aria-controls={panel}
+                  onClick={() => togglePhase(phase.stageNumber)}
+                >
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium text-text-muted">
+                      Phase {phase.stageNumber}
+                      {phase.hours ? ` · ${phase.hours} hours` : ''}
+                    </span>
+                    <span className="block break-words text-base font-semibold">{phase.title}</span>
+                  </span>
+                  <ChevronDown
+                    size={18}
+                    className={expanded ? 'shrink-0 rotate-180' : 'shrink-0'}
+                  />
+                </button>
+              </h3>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={update.isPending}
+                aria-pressed={completed}
+                aria-label={`Mark phase ${phase.stageNumber} complete`}
+                onClick={() =>
+                  update.mutate({
+                    completed: completed
+                      ? done.filter((num) => num !== phase.stageNumber)
+                      : [...done, phase.stageNumber],
+                  })
+                }
               >
-                <span className="min-w-0">
-                  <span className="block text-xs font-medium text-text-muted">
-                    Phase {phase.stageNumber}
-                    {phase.hours ? ` · ${phase.hours} hours` : ''}
-                  </span>
-                  <span className="block break-words text-base font-semibold">{phase.title}</span>
-                </span>
-                {completed && (
-                  <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-success">
-                    <Check size={15} /> Complete
-                  </span>
-                )}
-                <ChevronDown size={18} className={expanded ? 'shrink-0 rotate-180' : 'shrink-0'} />
-              </button>
-            </h3>
+                <Check size={16} /> {completed ? 'Complete' : 'Mark complete'}
+              </Button>
+            </div>
             <div id={panel} hidden={!expanded}>
               {expanded && (
                 <div className="space-y-4 border-t border-border p-4 sm:p-5">
@@ -490,21 +519,6 @@ function RoadmapDetail({ roadmap, onRegenerate }: { roadmap: Roadmap; onRegenera
                         ),
                     )}
                   </dl>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={update.isPending}
-                    aria-pressed={completed}
-                    onClick={() =>
-                      update.mutate({
-                        completed: completed
-                          ? done.filter((num) => num !== phase.stageNumber)
-                          : [...done, phase.stageNumber],
-                      })
-                    }
-                  >
-                    <Check size={16} /> {completed ? 'Mark incomplete' : 'Mark complete'}
-                  </Button>
                   <Recommendations
                     roadmapId={roadmap.id}
                     defaultPath={roadmap.learning_path_id}

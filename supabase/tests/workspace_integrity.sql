@@ -85,10 +85,18 @@ SELECT set_config('test.conversation',open_direct_conversation(
  '10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002')::text,true);
 SELECT pg_temp.expect(open_direct_conversation('10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001')
   =current_setting('test.conversation')::uuid,'one direct conversation per pair');
+SET LOCAL ROLE service_role;
 SELECT send_conversation_message('10000000-0000-4000-8000-000000000001',current_setting('test.conversation')::uuid,
  '40000000-0000-4000-8000-000000000001','Hello, Bob',NULL,NULL,NULL);
 SELECT send_conversation_message('10000000-0000-4000-8000-000000000001',current_setting('test.conversation')::uuid,
  '40000000-0000-4000-8000-000000000001','Hello, Bob',NULL,NULL,NULL);
+RESET ROLE;
+
+SELECT pg_temp.expect((
+  SELECT count(*)=1 AND bool_and(user_id='10000000-0000-4000-8000-000000000002' AND body IS NULL)
+  FROM notifications WHERE type='new_message'
+  AND action_url='/messages?conversation=' || current_setting('test.conversation')
+),'a repeated send creates one private notification for the recipient');
 
 SELECT record_practice_entry('10000000-0000-4000-8000-000000000001',
   '{"title":"Array traversal","platform":"Gyanix","category":"Arrays","difficulty":1,"status":"solved","language":"java","time_spent_seconds":600,"bookmarked":true}');
