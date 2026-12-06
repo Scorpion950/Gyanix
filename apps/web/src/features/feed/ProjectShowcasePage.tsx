@@ -1,13 +1,15 @@
 import { Combobox, Select } from '@/components/ui/ValuePicker.tsx';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, Trash2 } from 'lucide-react';
 import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
+import { toast } from 'sonner';
 
 type Person = { username: string; display_name: string };
 type Project = {
@@ -207,9 +209,24 @@ function ProjectForm({
 }
 
 function ProjectCard({ row, own, onEdit }: { row: Project; own: boolean; onEdit: () => void }) {
+  const cache = useQueryClient();
   const [show, setShow] = useState(false);
   const [note, setNote] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const path = `/feed/projects/${row.id}/applications`;
+  const remove = useMutation({
+    mutationFn: () => apiRequest(`/feed/projects/${row.id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      setConfirmDelete(false);
+      cache.setQueryData<Project[]>(['projects'], (current) =>
+        current?.filter((entry) => entry.id !== row.id),
+      );
+      void cache.invalidateQueries({ queryKey: ['projects'] });
+      void cache.invalidateQueries({ queryKey: ['profile'] });
+      toast.success('Project deleted.');
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
   const apps = useQuery({
     queryKey: ['project-applications', row.id],
     enabled: show,
@@ -264,9 +281,23 @@ function ProjectCard({ row, own, onEdit }: { row: Project; own: boolean; onEdit:
             ),
         )}
         {own && (
-          <Button variant="secondary" size="sm" onClick={onEdit}>
-            Edit
-          </Button>
+          <>
+            <Button variant="secondary" size="sm" onClick={onEdit}>
+              Edit
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-danger hover:bg-danger/10"
+              aria-label={`Delete project ${row.title}`}
+              onClick={() => {
+                remove.reset();
+                setConfirmDelete(true);
+              }}
+            >
+              <Trash2 size={14} /> Delete
+            </Button>
+          </>
         )}
         <Button variant="secondary" size="sm" onClick={() => setShow(!show)} aria-expanded={show}>
           {own ? 'Applications' : 'Collaboration'}
@@ -351,6 +382,23 @@ function ProjectCard({ row, own, onEdit }: { row: Project; own: boolean; onEdit:
               </form>
             ))}
         </div>
+      )}
+      {confirmDelete && (
+        <ConfirmDialog
+          title="Delete project?"
+          itemName={row.title}
+          description="This permanently deletes this project showcase and its collaborator applications."
+          action="Delete project"
+          pending={remove.isPending}
+          error={remove.error?.message}
+          onClose={() => {
+            if (!remove.isPending) {
+              remove.reset();
+              setConfirmDelete(false);
+            }
+          }}
+          onConfirm={() => remove.mutate()}
+        />
       )}
     </Card>
   );

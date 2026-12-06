@@ -3,7 +3,7 @@ import { apiRequest } from '@/lib/api.ts';
 import { CollectionImporter } from './CollectionImporter.tsx';
 import { CollectionCoverModal } from './CollectionCoverModal.tsx';
 import { LectureOrdering } from './LectureOrdering.tsx';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -34,6 +34,7 @@ import {
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
 import { Badge } from '@/components/ui/Badge.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Modal } from '@/components/ui/Modal.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { useAuthStore } from '@/stores/authStore.ts';
@@ -96,6 +97,12 @@ export function LearningPathDetailView() {
   const [targetItem, setTargetItem] = useState<PathDetailItem | null>(null);
   const [editingItemTitle, setEditingItemTitle] = useState('');
 
+  // Confirmations
+  const [deletingPath, setDeletingPath] = useState(false);
+  const [deletingFolder, setDeletingFolder] = useState<PathFolder | null>(null);
+  const [deletingItem, setDeletingItem] = useState<PathDetailItem | null>(null);
+  const deletingPathRef = useRef(false);
+
   // Form states
   const [lectureUrl, setLectureUrl] = useState('');
   const [lectureCustomTitle, setLectureCustomTitle] = useState('');
@@ -156,10 +163,50 @@ export function LearningPathDetailView() {
     mutationFn: (folderId: string) =>
       apiRequest(`/learning-paths/folders/${folderId}`, { method: 'DELETE' }),
     onSuccess: () => {
+      setDeletingFolder(null);
       void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
-      toast.success('Folder deleted');
+      void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview-paths'] });
+      toast.success('Section deleted and lectures moved to collection.');
     },
     onError: (err: Error) => toast.error(err.message),
+  });
+
+  // Delete collection mutation
+  const deletePathMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ id: string }>(`/learning-paths/${pathId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      if (pathId) {
+        queryClient.setQueriesData<{ id: string }[]>(
+          { queryKey: ['learning-paths'] },
+          (current) => current?.filter((entry) => entry.id !== pathId),
+        );
+        queryClient.setQueriesData<{ paths: { id: string }[] }>(
+          { queryKey: ['overview-paths'] },
+          (current) =>
+            current
+              ? { ...current, paths: current.paths.filter((entry) => entry.id !== pathId) }
+              : current,
+        );
+        queryClient.removeQueries({ queryKey: ['path-details', pathId] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview-paths'] });
+      void queryClient.invalidateQueries({ queryKey: ['recent-lecture'] });
+      void queryClient.invalidateQueries({ queryKey: ['note-paths'] });
+      void queryClient.invalidateQueries({ queryKey: ['own-collections'] });
+      void queryClient.invalidateQueries({ queryKey: ['assessment-history'] });
+      void queryClient.invalidateQueries({ queryKey: ['profile'] });
+      setDeletingPath(false);
+      toast.success('Collection deleted successfully.');
+      navigate('/learning', { replace: true });
+    },
+    onError: (err: Error) =>
+      toast.error(err.message || 'Unable to delete this collection. Please try again.'),
+    onSettled: () => {
+      deletingPathRef.current = false;
+    },
   });
 
   // Edit lecture item custom title mutation
@@ -182,11 +229,14 @@ export function LearningPathDetailView() {
   const deleteItemMutation = useMutation({
     mutationFn: (itemId: string) =>
       apiRequest(`/learning-paths/items/${itemId}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    onSuccess: (_, itemId) => {
+      if (selectedItemId === itemId) setSelectedItemId(null);
+      setDeletingItem(null);
       void queryClient.invalidateQueries({ queryKey: ['path-details', pathId] });
       void queryClient.invalidateQueries({ queryKey: ['learning-paths'] });
       void queryClient.invalidateQueries({ queryKey: ['overview-paths'] });
-      toast.success('Lecture removed from course');
+      void queryClient.invalidateQueries({ queryKey: ['recent-lecture'] });
+      toast.success('Lecture removed from collection.');
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -307,7 +357,7 @@ export function LearningPathDetailView() {
   return (
     <div className="space-y-6">
       {isOwner && pathId && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="secondary" onClick={() => setManage('import')}>
             Import multiple videos
           </Button>
@@ -316,6 +366,17 @@ export function LearningPathDetailView() {
           </Button>
           <Button size="sm" variant="secondary" onClick={() => setIsCoverOpen(true)}>
             Change cover
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto text-danger hover:bg-danger/10 hover:text-danger"
+            onClick={() => {
+              deletePathMutation.reset();
+              setDeletingPath(true);
+            }}
+          >
+            <Trash2 size={14} /> Delete collection
           </Button>
         </div>
       )}
@@ -507,9 +568,8 @@ export function LearningPathDetailView() {
                     setIsEditItemOpen(true);
                   }}
                   onDelete={() => {
-                    if (window.confirm('Delete this lecture from the course?')) {
-                      deleteItemMutation.mutate(item.id);
-                    }
+                    deleteItemMutation.reset();
+                    setDeletingItem(item);
                   }}
                 />
               ))}
@@ -553,16 +613,12 @@ export function LearningPathDetailView() {
                         </button>
                         <button
                           onClick={() => {
-                            if (
-                              window.confirm(
-                                `Delete folder "${folder.title}" and unfile its lectures?`,
-                              )
-                            ) {
-                              deleteFolderMutation.mutate(folder.id);
-                            }
+                            deleteFolderMutation.reset();
+                            setDeletingFolder(folder);
                           }}
                           className="p-1 rounded text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
                           title="Delete Folder"
+                          aria-label={`Delete section ${folder.title}`}
                         >
                           <Trash2 size={12} />
                         </button>
@@ -597,9 +653,8 @@ export function LearningPathDetailView() {
                               setIsEditItemOpen(true);
                             }}
                             onDelete={() => {
-                              if (window.confirm('Delete this lecture from the course?')) {
-                                deleteItemMutation.mutate(item.id);
-                              }
+                              deleteItemMutation.reset();
+                              setDeletingItem(item);
                             }}
                           />
                         ))
@@ -1025,6 +1080,67 @@ export function LearningPathDetailView() {
           </div>
         </Card>
       </Modal>
+      {deletingPath && path && (
+        <ConfirmDialog
+          title="Delete collection?"
+          itemName={path.title}
+          description="This permanently deletes this collection. Its sections, lecture organization, and collection progress will be removed."
+          consequences={[
+            'All sections and lecture links inside this collection will be removed.',
+            'Your independent notes and original YouTube videos remain intact.',
+          ]}
+          action="Delete collection"
+          pending={deletePathMutation.isPending}
+          error={deletePathMutation.error?.message}
+          onClose={() => {
+            if (!deletePathMutation.isPending) {
+              deletePathMutation.reset();
+              setDeletingPath(false);
+            }
+          }}
+          onConfirm={() => {
+            if (deletingPathRef.current || deletePathMutation.isPending) return;
+            deletingPathRef.current = true;
+            deletePathMutation.mutate();
+          }}
+        />
+      )}
+
+      {deletingFolder && (
+        <ConfirmDialog
+          title="Delete section?"
+          itemName={deletingFolder.title}
+          description="Deleting this section removes the folder and moves its lectures into the main collection list without deleting any lectures or progress."
+          action="Delete section"
+          pending={deleteFolderMutation.isPending}
+          error={deleteFolderMutation.error?.message}
+          onClose={() => {
+            if (!deleteFolderMutation.isPending) {
+              deleteFolderMutation.reset();
+              setDeletingFolder(null);
+            }
+          }}
+          onConfirm={() => deleteFolderMutation.mutate(deletingFolder.id)}
+        />
+      )}
+
+      {deletingItem && (
+        <ConfirmDialog
+          title="Remove lecture from collection?"
+          itemName={deletingItem.custom_title || deletingItem.video.title}
+          description="This removes the lecture and your watch progress for this item from the collection. The original YouTube video is unaffected."
+          action="Remove lecture"
+          pending={deleteItemMutation.isPending}
+          error={deleteItemMutation.error?.message}
+          onClose={() => {
+            if (!deleteItemMutation.isPending) {
+              deleteItemMutation.reset();
+              setDeletingItem(null);
+            }
+          }}
+          onConfirm={() => deleteItemMutation.mutate(deletingItem.id)}
+        />
+      )}
     </div>
   );
 }

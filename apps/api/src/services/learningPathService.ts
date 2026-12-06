@@ -52,14 +52,50 @@ export const learningPathService = {
     assertDb(progress.error);
     const collectionProgress = (progress.data ?? []) as CollectionProgress[];
     const summaries = new Map(collectionProgress.map((item) => [item.path_id, item]));
+    const needFallbackCover = paths
+      .filter(
+        (path) =>
+          (path.path_items[0]?.count ?? 0) > 0 &&
+          (!path.cover_url || path.cover_url.includes('unsplash.com')),
+      )
+      .map((path) => path.id);
+
+    const fallbackCovers = new Map<string, string>();
+    if (needFallbackCover.length) {
+      const { data: coverItems } = await db
+        .from('path_items')
+        .select('path_id,folder_id,position,created_at,id,video:videos(thumbnail_url)')
+        .in('path_id', needFallbackCover)
+        .order('position')
+        .order('created_at')
+        .order('id');
+      const grouped = new Map<string, NonNullable<typeof coverItems>>();
+      for (const row of coverItems ?? []) {
+        const list = grouped.get(row.path_id) ?? [];
+        list.push(row);
+        grouped.set(row.path_id, list);
+      }
+      for (const [pid, rows] of grouped) {
+        rows.sort((a, b) => Number(a.folder_id !== null) - Number(b.folder_id !== null));
+        const first = rows[0];
+        const video = first ? (Array.isArray(first.video) ? first.video[0] : first.video) : null;
+        if (video?.thumbnail_url) fallbackCovers.set(pid, video.thumbnail_url);
+      }
+    }
+
     return {
       total: count ?? 0,
       paths: paths.map(({ path_items: items, ...path }) => {
         const totalLectures = items[0]?.count ?? 0;
         const summary = summaries.get(path.id);
         const completedLectures = Math.min(summary?.completed_lectures ?? 0, totalLectures);
+        const cleanCover =
+          path.cover_url && !path.cover_url.includes('unsplash.com')
+            ? path.cover_url
+            : (fallbackCovers.get(path.id) ?? null);
         return {
           ...path,
+          cover_url: cleanCover,
           totalLectures,
           completedLectures,
           lastActivityAt: summary?.last_activity_at ?? null,
@@ -258,11 +294,134 @@ export const learningPathService = {
   async assertOwner(db: Client, id: string, userId: string) {
     const { data, error } = await db
       .from('learning_paths')
-      .select('id')
+      .select('id, creator_id')
       .eq('id', id)
-      .eq('creator_id', userId)
       .maybeSingle();
-    return visibleRecord(data, error, 'Learning collection');
+    const record = visibleRecord(data, error, 'Learning collection');
+    if (record.creator_id !== userId) {
+      throw createError('Only the collection owner can modify or delete this collection.', 403, 'FORBIDDEN');
+    }
+    return record;
+  },
+
+  async deletePath(db: Client, userId: string, pathId: string) {
+    const { data: meta } = await db
+      .from('learning_paths')
+      .select('id, creator_id, cover_url, cover_source')
+      .eq('id', pathId)
+      .maybeSingle();
+    if (meta && meta.creator_id !== userId) {
+      throw createError('Only the collection owner can delete this collection.', 403, 'FORBIDDEN');
+    }
+
+    const { error: rpcError } = await db.rpc('delete_learning_collection', { target: pathId });
+    if (rpcError) {
+      if (!isSchemaMismatchError(rpcError)) assertDb(rpcError);
+      const { data: fallbackMeta, error: readErr } = await db
+        .from('learning_paths')
+        .select('id, creator_id')
+        .eq('id', pathId)
+        .maybeSingle();
+      const visible = visibleRecord(fallbackMeta, readErr, 'Learning collection');
+      if (visible.creator_id !== userId) {
+        throw createError('Only the collection owner can delete this collection.', 403, 'FORBIDDEN');
+      }
+      const { data: deleted, error: delErr } = await db
+        .from('learning_paths')
+        .delete()
+        .eq('id', pathId)
+        .eq('creator_id', userId)
+        .select('id')
+        .maybeSingle();
+      visibleRecord(deleted, delErr, 'Learning collection');
+    }
+
+    if (meta?.cover_source === 'custom' || meta?.cover_url?.includes('/collection-covers/')) {
+      const prefix = `${userId}/${pathId}`;
+      const listed = await supabaseAdmin.storage.from('collection-covers').list(prefix).catch(() => null);
+      const files = listed?.data?.map((entry) => `${prefix}/${entry.name}`) ?? [];
+      if (files.length) {
+        await supabaseAdmin.storage.from('collection-covers').remove(files).catch(() => {});
+      }
+    }
+    return { id: pathId };
+  },
+
+  async deleteFolder(db: Client, userId: string, folderId: string) {
+    const { data: rpcPathId, error: rpcError } = await db.rpc('delete_collection_folder', {
+      target: folderId,
+    });
+    if (!rpcError && rpcPathId) {
+      return { id: folderId, pathId: String(rpcPathId) };
+    }
+    if (rpcError && !isSchemaMismatchError(rpcError)) {
+      assertDb(rpcError);
+    }
+
+    const { data: folder, error: folderErr } = await db
+      .from('path_folders')
+      .select('id, path_id')
+      .eq('id', folderId)
+      .maybeSingle();
+    const existing = visibleRecord(folder, folderErr, 'Section');
+    await this.assertOwner(db, existing.path_id, userId);
+
+    const { data: allFolders, error: listErr } = await db
+      .from('path_folders')
+      .select('id, parent_folder_id')
+      .eq('path_id', existing.path_id);
+    assertDb(listErr);
+
+    const subtree = new Set<string>([folderId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const row of allFolders ?? []) {
+        if (row.parent_folder_id && subtree.has(row.parent_folder_id) && !subtree.has(row.id)) {
+          subtree.add(row.id);
+          grew = true;
+        }
+      }
+    }
+
+    const { data: unfileItems, error: itemsErr } = await db
+      .from('path_items')
+      .select('id')
+      .eq('path_id', existing.path_id)
+      .in('folder_id', [...subtree])
+      .order('position')
+      .order('created_at')
+      .order('id');
+    assertDb(itemsErr);
+
+    if (unfileItems?.length) {
+      const { data: rootLast } = await db
+        .from('path_items')
+        .select('position')
+        .eq('path_id', existing.path_id)
+        .is('folder_id', null)
+        .order('position', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      let nextPos = (rootLast?.position ?? -1) + 1;
+      for (const entry of unfileItems) {
+        const { error: moveErr } = await db
+          .from('path_items')
+          .update({ folder_id: null, position: nextPos++ })
+          .eq('id', entry.id);
+        assertDb(moveErr);
+      }
+    }
+
+    const { data: deleted, error: delErr } = await db
+      .from('path_folders')
+      .delete()
+      .eq('id', folderId)
+      .select('id')
+      .maybeSingle();
+    visibleRecord(deleted, delErr, 'Section');
+    await this.syncAutoCoverIfAuto(existing.path_id);
+    return { id: folderId, pathId: existing.path_id };
   },
 
   async addFolder(

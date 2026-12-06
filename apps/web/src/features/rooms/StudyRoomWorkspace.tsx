@@ -1,6 +1,6 @@
 import { Combobox, Select } from '@/components/ui/ValuePicker.tsx';
 import { pollWithBackoff } from '@/lib/queryClient.ts';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { replaceEqualDeep, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -126,11 +126,17 @@ function RoomPage({ id }: { id: string }) {
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState<'watch' | 'board'>('watch');
   const [confirmClose, setConfirmClose] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmLeaveHost, setConfirmLeaveHost] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [removingUser, setRemovingUser] = useState<RoomParticipant | null>(null);
   const [onlineIds, setOnlineIds] = useState<Set<string>>(() => new Set());
   const [realtimeSubscribed, setRealtimeSubscribed] = useState(false);
+  const wasJoinedRef = useRef(false);
+  const userInitiatedExitRef = useRef(false);
+  const deletedHandledRef = useRef(false);
+  const deletingRoomRef = useRef(false);
 
   const key = ['study-room', id];
   const chatKey = ['room-chat', id];
@@ -180,6 +186,41 @@ function RoomPage({ id }: { id: string }) {
   const videoQueue = playback.state?.queue ?? [];
   const roomAvailable = Boolean(room && !accessLost);
 
+  if (roomAvailable) {
+    wasJoinedRef.current = true;
+  }
+
+  const handleRoomDeletedNotice = useCallback(
+    (msg?: string) => {
+      if (deletedHandledRef.current) return;
+      deletedHandledRef.current = true;
+      playback.stop();
+      cache.removeQueries({ queryKey: ['study-room', id] });
+      cache.removeQueries({ queryKey: ['room-chat', id] });
+      cache.removeQueries({ queryKey: ['study-room-preview', id] });
+      void cache.invalidateQueries({ queryKey: ['study-rooms'] });
+      void cache.invalidateQueries({ queryKey: ['overview-rooms'] });
+      void cache.invalidateQueries({ queryKey: ['notifications-list'] });
+      void cache.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+      const text = msg ?? 'This study room was deleted and is no longer available.';
+      toast.info(text);
+      navigate('/rooms', { replace: true, state: { roomDeletedNotice: text } });
+    },
+    [cache, id, navigate, playback],
+  );
+
+  useEffect(() => {
+    if (
+      wasJoinedRef.current &&
+      !userInitiatedExitRef.current &&
+      previewQuery.isError &&
+      previewQuery.error instanceof ApiError &&
+      previewQuery.error.status === 404
+    ) {
+      handleRoomDeletedNotice();
+    }
+  }, [handleRoomDeletedNotice, previewQuery.error, previewQuery.isError]);
+
   useEffect(() => {
     if (!userId || !roomAvailable) return;
     let mounted = true;
@@ -190,12 +231,29 @@ function RoomPage({ id }: { id: string }) {
       .channel(`study-room:${id}`, {
         config: { presence: { key: userId } },
       })
+      .on('broadcast', { event: 'room_deleted' }, () => {
+        if (!mounted || userInitiatedExitRef.current) return;
+        handleRoomDeletedNotice();
+      })
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'study_rooms', filter: `id=eq.${id}` },
+        () => {
+          if (!mounted || userInitiatedExitRef.current) return;
+          handleRoomDeletedNotice();
+        },
+      )
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'study_rooms', filter: `id=eq.${id}` },
         (payload) => {
+          if (payload.new['is_active'] === false) {
+            if (!mounted || userInitiatedExitRef.current) return;
+            handleRoomDeletedNotice();
+            return;
+          }
           const version = Number(payload.new['playback_version']);
-          if (!Number.isInteger(version) || payload.new['is_active'] === false) {
+          if (!Number.isInteger(version)) {
             refresh();
             return;
           }
@@ -257,14 +315,21 @@ function RoomPage({ id }: { id: string }) {
       setRealtimeSubscribed(false);
       void supabase.removeChannel(channel);
     };
-  }, [cache, id, roomAvailable, userId]);
+  }, [cache, handleRoomDeletedNotice, id, roomAvailable, userId]);
 
   const action = useMutation({
-    mutationFn: ({ route, values }: { route: string; values?: unknown }) =>
-      apiRequest(`${endpoint}/${route}`, { method: 'POST', body: JSON.stringify(values ?? {}) }),
+    mutationFn: ({ route, values }: { route: string; values?: unknown }) => {
+      if (route === 'leave') userInitiatedExitRef.current = true;
+      return apiRequest(`${endpoint}/${route}`, {
+        method: 'POST',
+        body: JSON.stringify(values ?? {}),
+      });
+    },
     onSuccess: (_, { route }) => {
       if (route === 'leave') {
+        playback.stop();
         void cache.invalidateQueries({ queryKey: ['study-rooms'] });
+        void cache.invalidateQueries({ queryKey: ['overview-rooms'] });
         navigate('/rooms');
       }
       if (route === 'chat') {
@@ -274,6 +339,40 @@ function RoomPage({ id }: { id: string }) {
       if (route === 'invite') {
         toast.success('Invitation sent.');
       }
+    },
+    onError: (_, { route }) => {
+      if (route === 'leave') userInitiatedExitRef.current = false;
+    },
+  });
+
+  const deleteRoomMutation = useMutation({
+    mutationFn: () => {
+      userInitiatedExitRef.current = true;
+      return apiRequest<{ id: string }>(endpoint, { method: 'DELETE' });
+    },
+    onSuccess: () => {
+      deletedHandledRef.current = true;
+      playback.stop();
+      cache.setQueryData<Array<{ id: string }>>(['study-rooms'], (current) =>
+        current?.filter((entry) => entry.id !== id),
+      );
+      cache.removeQueries({ queryKey: key });
+      cache.removeQueries({ queryKey: chatKey });
+      cache.removeQueries({ queryKey: ['study-room-preview', id] });
+      void cache.invalidateQueries({ queryKey: ['study-rooms'] });
+      void cache.invalidateQueries({ queryKey: ['overview-rooms'] });
+      void cache.invalidateQueries({ queryKey: ['notifications-list'] });
+      void cache.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+      setConfirmDelete(false);
+      toast.success('Study room deleted successfully.');
+      navigate('/rooms', { replace: true });
+    },
+    onError: (err: Error) => {
+      userInitiatedExitRef.current = false;
+      toast.error(err.message || 'Unable to delete this study room. Please try again.');
+    },
+    onSettled: () => {
+      deletingRoomRef.current = false;
     },
   });
 
@@ -394,15 +493,31 @@ function RoomPage({ id }: { id: string }) {
             </Button>
             <Button
               variant="secondary"
-              disabled={action.isPending}
+              disabled={action.isPending || deleteRoomMutation.isPending}
               onClick={() =>
                 host && uniqueParticipants.length <= 1
                   ? setConfirmClose(true)
-                  : action.mutate({ route: 'leave' })
+                  : host
+                    ? setConfirmLeaveHost(true)
+                    : action.mutate({ route: 'leave' })
               }
             >
               {host && uniqueParticipants.length <= 1 ? 'Close room' : 'Leave room'}
             </Button>
+            {host && (
+              <Button
+                variant="ghost"
+                className="text-danger hover:bg-danger/10 hover:text-danger"
+                disabled={action.isPending || deleteRoomMutation.isPending}
+                onClick={() => {
+                  deleteRoomMutation.reset();
+                  setConfirmDelete(true);
+                }}
+              >
+                <Trash2 size={16} />
+                Delete room
+              </Button>
+            )}
           </div>
         )}
       </header>
@@ -410,12 +525,53 @@ function RoomPage({ id }: { id: string }) {
       {confirmClose && (
         <ConfirmDialog
           title="Close this study room?"
+          itemName={room?.name}
           description="Closing the room removes it from the study rooms list. Use Back to rooms to keep it open."
           action="Close room"
           onClose={() => setConfirmClose(false)}
           onConfirm={() => action.mutate({ route: 'leave' })}
           pending={action.isPending}
           error={action.error?.message}
+        />
+      )}
+
+      {confirmLeaveHost && (
+        <ConfirmDialog
+          title="Leave and transfer host control?"
+          itemName={room?.name}
+          description="Other participants are currently in this room. Leaving transfers host ownership to another participant. To end the room for everyone instead, use Delete room."
+          action="Leave room"
+          variant="default"
+          onClose={() => setConfirmLeaveHost(false)}
+          onConfirm={() => action.mutate({ route: 'leave' })}
+          pending={action.isPending}
+          error={action.error?.message}
+        />
+      )}
+
+      {confirmDelete && room && (
+        <ConfirmDialog
+          title="Delete study room?"
+          itemName={room.name}
+          description="This permanently deletes this study room for you and any active participants."
+          consequences={[
+            'Synchronized playback stops immediately and connected participants are redirected.',
+            'Memberships, invitations, join codes, and room chat messages are removed.',
+          ]}
+          action="Delete room"
+          pending={deleteRoomMutation.isPending}
+          error={deleteRoomMutation.error?.message}
+          onClose={() => {
+            if (!deleteRoomMutation.isPending) {
+              deleteRoomMutation.reset();
+              setConfirmDelete(false);
+            }
+          }}
+          onConfirm={() => {
+            if (deletingRoomRef.current || deleteRoomMutation.isPending) return;
+            deletingRoomRef.current = true;
+            deleteRoomMutation.mutate();
+          }}
         />
       )}
 
@@ -1284,9 +1440,18 @@ function Whiteboard({
   onSave: (change: { stroke: Stroke } | { clear: true }) => Promise<unknown>;
 }) {
   const [stroke, setStroke] = useState<Stroke | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   const drawing = useRef<Stroke | null>(null);
   const saved = room.whiteboard_data?.strokes ?? [];
-  const save = useMutation({ mutationFn: onSave });
+  const save = useMutation({
+    mutationFn: onSave,
+    onSuccess: (_, variables) => {
+      if ('clear' in variables) {
+        setConfirmClear(false);
+        toast.success('Shared whiteboard cleared.');
+      }
+    },
+  });
   function point(event: React.PointerEvent<SVGSVGElement>): Point {
     const rect = event.currentTarget.getBoundingClientRect();
     return [
@@ -1304,13 +1469,27 @@ function Whiteboard({
             variant="ghost"
             disabled={!saved.length || save.isPending}
             onClick={() => {
-              if (window.confirm('Clear the shared whiteboard?')) save.mutate({ clear: true });
+              save.reset();
+              setConfirmClear(true);
             }}
           >
             Clear board
           </Button>
         )}
       </div>
+      {confirmClear && (
+        <ConfirmDialog
+          title="Clear the shared whiteboard?"
+          description="All current sketches on this room's shared whiteboard will be erased for everyone in the room."
+          action="Clear whiteboard"
+          pending={save.isPending}
+          error={save.error?.message}
+          onClose={() => {
+            if (!save.isPending) setConfirmClear(false);
+          }}
+          onConfirm={() => save.mutate({ clear: true })}
+        />
+      )}
       <svg
         role="img"
         aria-label="Shared drawing board"

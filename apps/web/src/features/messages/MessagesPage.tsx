@@ -7,7 +7,10 @@ import { Avatar } from '@/components/ui/Avatar.tsx';
 import { Badge } from '@/components/ui/Badge.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
+import { Modal } from '@/components/ui/Modal.tsx';
+import { toast } from 'sonner';
 import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { usePeopleSearch, type Person } from '@/features/profile/usePeopleSearch.ts';
@@ -199,7 +202,13 @@ export function MessagesPage() {
           )}
         </Card>
         {cid ? (
-          <Thread key={cid} id={cid} userId={id} conversation={conversation} />
+          <Thread
+            key={cid}
+            id={cid}
+            userId={id}
+            conversation={conversation}
+            onBlocked={() => setParams({}, { replace: true })}
+          />
         ) : (
           <Card className="hidden p-8 text-center text-sm text-text-muted lg:block">
             Select a conversation to start reading.
@@ -214,10 +223,12 @@ function Thread({
   id,
   userId,
   conversation,
+  onBlocked,
 }: {
   id: string;
   userId?: string | undefined;
   conversation?: ConversationSummary | undefined;
+  onBlocked: () => void;
 }) {
   const cache = useQueryClient();
   const [text, setText] = useState('');
@@ -225,6 +236,9 @@ function Thread({
   const [showCode, setShowCode] = useState(false);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [read, setRead] = useState<string>();
+  const [confirmBlock, setConfirmBlock] = useState(false);
+  const [reportTargetId, setReportTargetId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState('');
   const key = ['conversation', userId, id];
   const messages = useInfiniteQuery({
     queryKey: key,
@@ -292,9 +306,27 @@ function Thread({
   });
 
   const action = useMutation({
-    mutationFn: ({ path, body }: { path: string; body?: string }) =>
+    mutationFn: ({ path, body }: { path: string; body?: string; kind?: 'block' | 'report' | 'pin' }) =>
       apiRequest(path, { method: 'POST', ...(body && { body }) }),
-    onSuccess: refresh,
+    onSuccess: (_, variables) => {
+      if (variables.kind === 'block') {
+        setConfirmBlock(false);
+        cache.removeQueries({ queryKey: key });
+        void cache.invalidateQueries({ queryKey: ['conversations', userId] });
+        void cache.invalidateQueries({ queryKey: ['relationships'] });
+        void cache.invalidateQueries({ queryKey: ['profile'] });
+        toast.success('User blocked.');
+        onBlocked();
+        return;
+      }
+      if (variables.kind === 'report') {
+        setReportTargetId(null);
+        setReportReason('');
+        toast.success('Report submitted.');
+      }
+      refresh();
+    },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const rows = [
@@ -337,11 +369,8 @@ function Thread({
             variant="ghost"
             disabled={action.isPending}
             onClick={() => {
-              if (window.confirm(`Block @${conversation.other_user?.username}?`))
-                action.mutate({
-                  path: `/users/${conversation.other_user?.username}/social`,
-                  body: JSON.stringify({ action: 'block' }),
-                });
+              action.reset();
+              setConfirmBlock(true);
             }}
           >
             Block
@@ -402,12 +431,9 @@ function Thread({
                     type="button"
                     disabled={action.isPending}
                     onClick={() => {
-                      const reason = window.prompt('Why are you reporting this message?')?.trim();
-                      if (reason)
-                        action.mutate({
-                          path: `/messages/${message.id}/report`,
-                          body: JSON.stringify({ reason }),
-                        });
+                      action.reset();
+                      setReportReason('');
+                      setReportTargetId(message.id);
                     }}
                   >
                     Report
@@ -457,6 +483,83 @@ function Thread({
             </Button>
           </div>
         </form>
+      )}
+      {confirmBlock && conversation?.other_user && (
+        <ConfirmDialog
+          title="Block user?"
+          itemName={`@${conversation.other_user.username}`}
+          description="Blocking closes this direct conversation and prevents future messages, friend requests, and study room joins between you."
+          action="Block user"
+          pending={action.isPending}
+          error={action.error?.message}
+          onClose={() => {
+            if (!action.isPending) {
+              action.reset();
+              setConfirmBlock(false);
+            }
+          }}
+          onConfirm={() =>
+            action.mutate({
+              kind: 'block',
+              path: `/users/${encodeURIComponent(conversation.other_user!.username)}/social`,
+              body: JSON.stringify({ action: 'block' }),
+            })
+          }
+        />
+      )}
+      {reportTargetId && (
+        <Modal
+          isOpen
+          title="Report message"
+          onClose={() => {
+            if (!action.isPending) setReportTargetId(null);
+          }}
+        >
+          <Card className="space-y-4 border border-border bg-surface p-5 shadow-popover sm:p-6">
+            <h2 className="text-lg font-heading font-semibold">Report message</h2>
+            <p className="text-xs text-text-secondary">
+              Describe why this message should be reviewed by moderation.
+            </p>
+            <textarea
+              className="workspace-textarea min-h-24 w-full"
+              placeholder="Explain what happened…"
+              value={reportReason}
+              minLength={3}
+              maxLength={300}
+              onChange={(event) => setReportReason(event.target.value)}
+            />
+            {action.error && (
+              <p role="alert" className="text-xs text-danger">
+                {action.error.message}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={action.isPending}
+                onClick={() => setReportTargetId(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                isLoading={action.isPending}
+                disabled={reportReason.trim().length < 3 || action.isPending}
+                onClick={() =>
+                  action.mutate({
+                    kind: 'report',
+                    path: `/messages/${reportTargetId}/report`,
+                    body: JSON.stringify({ reason: reportReason.trim() }),
+                  })
+                }
+              >
+                Submit report
+              </Button>
+            </div>
+          </Card>
+        </Modal>
       )}
     </Card>
   );

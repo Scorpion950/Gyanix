@@ -23,7 +23,9 @@ import { Avatar } from '@/components/ui/Avatar.tsx';
 import { Badge } from '@/components/ui/Badge.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
+import { toast } from 'sonner';
 import { cn } from '@/lib/utils.ts';
 import { usePeopleSearch, type Person } from './usePeopleSearch.ts';
 
@@ -39,6 +41,10 @@ export function FriendsPage() {
   const cache = useQueryClient();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<FriendsTab>('friends');
+  const [confirmAction, setConfirmAction] = useState<{
+    person: Person;
+    action: 'unfriend' | 'block';
+  } | null>(null);
   const people = usePeopleSearch(search);
 
   const relations = useQuery({
@@ -53,12 +59,21 @@ export function FriendsPage() {
         method: 'POST',
         body: JSON.stringify({ action }),
       }),
-    onSuccess: () => {
+    onSuccess: (_, { action }) => {
+      setConfirmAction(null);
       void cache.invalidateQueries({ queryKey: ['relationships', userId] });
       void cache.invalidateQueries({ queryKey: ['people-search'] });
       void cache.invalidateQueries({ queryKey: ['conversations'] });
       void cache.invalidateQueries({ queryKey: ['profile'] });
+      if (action === 'unfriend') toast.success('Friend removed.');
+      else if (action === 'block') toast.success('User blocked.');
+      else if (action === 'unblock') toast.success('User unblocked.');
+      else if (action === 'accept_friend_request') toast.success('Friend request accepted.');
+      else if (action === 'send_friend_request') toast.success('Friend request sent.');
+      else if (action === 'cancel_friend_request') toast.success('Friend request cancelled.');
+      else if (action === 'reject_friend_request') toast.success('Friend request declined.');
     },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   useEffect(() => {
@@ -166,7 +181,14 @@ export function FriendsPage() {
                   key={person.auth_user_id}
                   person={person}
                   pending={update.isPending}
-                  onAction={(action) => update.mutate({ username: person.username, action })}
+                  onAction={(action) => {
+                    if (action === 'unfriend' || action === 'block') {
+                      update.reset();
+                      setConfirmAction({ person, action });
+                    } else {
+                      update.mutate({ username: person.username, action });
+                    }
+                  }}
                 />
               ))}
             </ul>
@@ -243,13 +265,48 @@ export function FriendsPage() {
                   key={person.auth_user_id}
                   person={person}
                   pending={update.isPending}
-                  onAction={(action) => update.mutate({ username: person.username, action })}
+                  onAction={(action) => {
+                    if (action === 'unfriend' || action === 'block') {
+                      update.reset();
+                      setConfirmAction({ person, action });
+                    } else {
+                      update.mutate({ username: person.username, action });
+                    }
+                  }}
                 />
               ))}
             </ul>
           )}
         </Card>
       </div>
+      {confirmAction && (
+        <ConfirmDialog
+          title={
+            confirmAction.action === 'unfriend' ? 'Remove friend?' : 'Block user?'
+          }
+          itemName={`${confirmAction.person.display_name} (@${confirmAction.person.username})`}
+          description={
+            confirmAction.action === 'unfriend'
+              ? 'They will be removed from your friends list. You can send another friend request later.'
+              : 'Blocking removes any friendship, hides your profile and rooms from them, and blocks direct messages.'
+          }
+          action={confirmAction.action === 'unfriend' ? 'Remove friend' : 'Block user'}
+          pending={update.isPending}
+          error={update.error?.message}
+          onClose={() => {
+            if (!update.isPending) {
+              update.reset();
+              setConfirmAction(null);
+            }
+          }}
+          onConfirm={() =>
+            update.mutate({
+              username: confirmAction.person.username,
+              action: confirmAction.action,
+            })
+          }
+        />
+      )}
     </div>
   );
 }
@@ -387,11 +444,7 @@ function FriendRow({
                 <ActionMenuItem
                   className="dropdown-option"
                   disabled={pending}
-                  onSelect={() => {
-                    if (window.confirm(`Remove ${person.display_name} from your friends?`)) {
-                      onAction('unfriend');
-                    }
-                  }}
+                  onSelect={() => onAction('unfriend')}
                 >
                   <UserMinus size={14} className="shrink-0" />
                   <span>Remove friend</span>
@@ -400,11 +453,7 @@ function FriendRow({
               <ActionMenuItem
                 className="dropdown-option text-danger"
                 disabled={pending}
-                onSelect={() => {
-                  if (window.confirm(`Block @${person.username}?`)) {
-                    onAction('block');
-                  }
-                }}
+                onSelect={() => onAction('block')}
               >
                 <Ban size={14} className="shrink-0" />
                 <span>Block user</span>

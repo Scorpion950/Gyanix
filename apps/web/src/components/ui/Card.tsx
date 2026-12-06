@@ -3,16 +3,13 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const cardVariants = cva(
-  [
-    "rounded-card border border-border/85 bg-surface shadow-card",
-    "transition-[background,border-color,box-shadow,transform] duration-default",
-  ],
+  "rounded-card border border-border/85 bg-surface shadow-card",
   {
     variants: {
       variant: {
         default: "",
         interactive: [
-          "cursor-pointer",
+          "cursor-pointer transition-[border-color,box-shadow,transform] duration-default",
           "hover:-translate-y-0.5 hover:border-primary/30 hover:bg-surface-raised hover:shadow-popover",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2",
           "active:bg-surface-raised/80",

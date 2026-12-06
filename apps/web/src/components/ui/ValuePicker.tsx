@@ -287,7 +287,7 @@ export function Combobox(props: ComboboxProps) {
   return (
     <>
       <Popover.Root open={open} onOpenChange={changeOpen}>
-        <Popover.Trigger {...triggerProps} role="combobox" aria-required={props.required}>
+        <Popover.Trigger {...triggerProps} aria-haspopup="listbox" aria-expanded={open} aria-required={props.required}>
           <span className="dropdown-value" data-placeholder={!selected || undefined}>
             {selected?.label ?? props.placeholder ?? 'Choose an option'}
           </span>

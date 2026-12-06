@@ -6,9 +6,11 @@ import { Play, RotateCcw, Save } from 'lucide-react';
 import { CodeEditor } from '@/components/editor/CodeEditor.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
+import { toast } from 'sonner';
 
 const templates = {
   java: 'import java.util.Scanner;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner input = new Scanner(System.in);\n        System.out.println(input.hasNextLine() ? input.nextLine() : "Hello, Java!");\n    }\n}\n',
@@ -49,6 +51,8 @@ function Playground({ storageKey }: { storageKey: string }) {
   const [title, setTitle] = useState('');
   const [snippetId, setSnippetId] = useState('');
   const [legacyStatus, setLegacyStatus] = useState('');
+  const [pendingAction, setPendingAction] = useState<'reset' | 'delete' | 'legacy' | null>(null);
+  const [pendingLegacyCode, setPendingLegacyCode] = useState<string | null>(null);
   const runner = useQuery({
     queryKey: ['code-runner'],
     queryFn: ({ signal }) =>
@@ -84,7 +88,9 @@ function Playground({ storageKey }: { storageKey: string }) {
     onSuccess: () => {
       setSnippetId('');
       setTitle('');
+      setPendingAction(null);
       void cache.invalidateQueries({ queryKey: ['snippets', storageKey] });
+      toast.success('Snippet deleted.');
     },
   });
 
@@ -157,10 +163,7 @@ function Playground({ storageKey }: { storageKey: string }) {
             <Button
               type="button"
               variant="secondary"
-              onClick={() => {
-                if (window.confirm('Reset the editor to the starter program?'))
-                  edit(templates[language]);
-              }}
+              onClick={() => setPendingAction('reset')}
             >
               <RotateCcw size={16} />
               Reset
@@ -274,7 +277,8 @@ function Playground({ storageKey }: { storageKey: string }) {
               variant="ghost"
               disabled={remove.isPending}
               onClick={() => {
-                if (window.confirm('Delete this snippet?')) remove.mutate();
+                remove.reset();
+                setPendingAction('delete');
               }}
             >
               Delete
@@ -305,11 +309,11 @@ function Playground({ storageKey }: { storageKey: string }) {
               size="sm"
               onClick={() => {
                 const legacy = localStorage.getItem(`gyanix-code-playground-${language}`);
-                if (legacy === null)
+                if (legacy === null) {
                   setLegacyStatus('No previous code was found for this language.');
-                else if (window.confirm('Load the previous code into this editor?')) {
-                  edit(legacy);
-                  setLegacyStatus('Previous code loaded.');
+                } else {
+                  setPendingLegacyCode(legacy);
+                  setPendingAction('legacy');
                 }
               }}
             >
@@ -319,6 +323,52 @@ function Playground({ storageKey }: { storageKey: string }) {
           </div>
         </details>
       </Card>
+      {pendingAction === 'reset' && (
+        <ConfirmDialog
+          title="Reset editor?"
+          description="Replace the current code in this editor with the starter program."
+          action="Reset editor"
+          variant="default"
+          onClose={() => setPendingAction(null)}
+          onConfirm={() => {
+            edit(templates[language]);
+            setPendingAction(null);
+            toast.success('Starter code restored.');
+          }}
+        />
+      )}
+      {pendingAction === 'delete' && (
+        <ConfirmDialog
+          title="Delete saved snippet?"
+          itemName={title.trim() || undefined}
+          description="This permanently removes the saved snippet from your account."
+          action="Delete snippet"
+          onClose={() => setPendingAction(null)}
+          onConfirm={() => {
+            if (!remove.isPending) remove.mutate();
+          }}
+          pending={remove.isPending}
+          error={remove.error?.message}
+        />
+      )}
+      {pendingAction === 'legacy' && pendingLegacyCode !== null && (
+        <ConfirmDialog
+          title="Load previous code?"
+          description="This will replace the current contents of the editor with code saved in your browser."
+          action="Load code"
+          variant="default"
+          onClose={() => {
+            setPendingAction(null);
+            setPendingLegacyCode(null);
+          }}
+          onConfirm={() => {
+            edit(pendingLegacyCode);
+            setLegacyStatus('Previous code loaded.');
+            setPendingAction(null);
+            setPendingLegacyCode(null);
+          }}
+        />
+      )}
     </div>
   );
 }

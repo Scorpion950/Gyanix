@@ -182,7 +182,7 @@ export function UniversalSearchModal({ isOpen, onClose }: UniversalSearchModalPr
       title="Search Gyanix"
       maxWidth="max-w-2xl"
       className="overflow-hidden"
-      overlayClassName="bg-black/35 backdrop-blur-sm"
+      overlayClassName="bg-black/50"
     >
       <div className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-modal border border-border bg-surface-raised shadow-popover">
         <div className="flex shrink-0 items-center gap-2 border-b border-border p-3 sm:p-4">

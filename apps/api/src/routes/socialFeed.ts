@@ -412,6 +412,31 @@ socialFeedRouter.patch(
     res.json({ success: true, data: visibleRecord(data, error, 'Project') });
   }),
 );
+socialFeedRouter.delete(
+  '/projects/:id',
+  write,
+  asyncRoute(async (req, res) => {
+    const { db, user } = context(req);
+    const projectId = idFor(req);
+    const { data: existing, error: readErr } = await db
+      .from('projects')
+      .select('id, author_id')
+      .eq('id', projectId)
+      .maybeSingle();
+    const project = visibleRecord(existing, readErr, 'Project');
+    if (project.author_id !== user) {
+      throw createError('Only the project author can delete this project.', 403, 'FORBIDDEN');
+    }
+    const { data, error } = await db
+      .from('projects')
+      .delete()
+      .eq('id', projectId)
+      .eq('author_id', user)
+      .select('id')
+      .maybeSingle();
+    res.json({ success: true, data: visibleRecord(data, error, 'Project') });
+  }),
+);
 socialFeedRouter.get(
   '/projects/:id/applications',
   asyncRoute(async (req, res) => {

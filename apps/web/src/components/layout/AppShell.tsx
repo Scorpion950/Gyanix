@@ -1,10 +1,9 @@
 import { apiRequest } from '@/lib/api.ts';
-import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar.tsx';
 import { TopBar } from './TopBar.tsx';
-import { UniversalSearchModal } from '@/components/search/UniversalSearchModal.tsx';
 import { useUIStore } from '@/stores/uiStore.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { useMessageSync } from '@/features/messages/useMessageSync.ts';
@@ -12,16 +11,26 @@ import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { cn } from '@/lib/utils.ts';
 import './workspace.css';
 
+const UniversalSearchModal = lazy(() =>
+  import('@/components/search/UniversalSearchModal.tsx').then((module) => ({
+    default: module.UniversalSearchModal,
+  })),
+);
+
+function MessageSyncBridge() {
+  useMessageSync();
+  return null;
+}
+
 export function AppShell() {
   const focusMode = useUIStore((state) => state.focusMode);
   const { pathname, key: locationKey } = useLocation();
   const content = useRef<HTMLElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const openSearch = useCallback(() => setSearchOpen(true), []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const userId = useAuthStore((state) => state.session?.user.id);
   const isLoading = useAuthStore((state) => state.isLoading);
-
-  useMessageSync();
 
   useLayoutEffect(() => {
     content.current?.scrollTo({ top: 0, behavior: 'instant' });
@@ -58,11 +67,12 @@ export function AppShell() {
         focusMode && 'focus-mode',
       )}
     >
+      <MessageSyncBridge />
       <Sidebar />
 
       {/* Main area: top bar + scrollable content */}
       <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col')}>
-        <TopBar onSearchClick={() => setSearchOpen(true)} />
+        <TopBar onSearchClick={openSearch} />
 
         <main
           id="main-content"
@@ -77,7 +87,11 @@ export function AppShell() {
       </div>
 
       {/* Universal Search Modal (Ctrl/Cmd + K) */}
-      {searchOpen && <UniversalSearchModal isOpen={searchOpen} onClose={closeSearch} />}
+      {searchOpen && (
+        <Suspense fallback={null}>
+          <UniversalSearchModal isOpen={searchOpen} onClose={closeSearch} />
+        </Suspense>
+      )}
     </div>
   );
 }

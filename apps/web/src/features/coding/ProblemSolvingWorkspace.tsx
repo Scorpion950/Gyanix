@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/Button.tsx';
 import { CodeEditor } from '@/components/editor/CodeEditor.tsx';
 import { Markdown } from '@/components/ui/Markdown.tsx';
 import { executeJavaScript, type ExecutionResult } from '@/lib/sandboxedRunner.ts';
-import { useAuthStore } from '@/stores/authStore.ts';
+import { apiRequest } from '@/lib/api.ts';
 import { toast } from 'sonner';
 
 interface Problem {
@@ -43,12 +43,9 @@ export const PRACTICE_LANGUAGES = [
 
 export type PracticeLanguage = (typeof PRACTICE_LANGUAGES)[number]['id'];
 
-const apiRoot = (import.meta.env['VITE_API_URL'] || '/api').replace(/\/$/, '');
-
 export function ProblemSolvingWorkspace() {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
-  const { session } = useAuthStore();
 
   const [problem, setProblem] = useState<Problem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -135,17 +132,16 @@ export function ProblemSolvingWorkspace() {
   const loadProblem = async (problemSlug: string) => {
     setLoading(true);
     try {
-      const res = await fetch(`${apiRoot}/coding/problems/${problemSlug}`);
-      const data = await res.json();
-      if (data.success && data.data) {
-        setProblem(data.data);
-        const starter = getStarterTemplate(data.data, language);
+      const data = await apiRequest<Problem>(`/coding/problems/${problemSlug}`);
+      if (data) {
+        setProblem(data);
+        const starter = getStarterTemplate(data, language);
         setCode(starter);
       } else {
         toast.error('Problem not found');
       }
-    } catch {
-      toast.error('Failed to load problem');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to load problem');
     } finally {
       setLoading(false);
     }
@@ -202,12 +198,8 @@ export function ProblemSolvingWorkspace() {
       setExecutionResult(result);
 
       // 2. Submit to backend
-      const res = await fetch(`${apiRoot}/coding/submit`, {
+      await apiRequest('/coding/submit', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token}`,
-        },
         body: JSON.stringify({
           problemId: problem.id,
           language,
@@ -220,11 +212,6 @@ export function ProblemSolvingWorkspace() {
           errorMessage: result.errorMessage,
         }),
       });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error?.message || 'Submission failed');
-      }
 
       if (result.status === 'passed') {
         setIsTimerRunning(false);
@@ -251,12 +238,8 @@ export function ProblemSolvingWorkspace() {
 
     setAiLoading(true);
     try {
-      const res = await fetch(`${apiRoot}/coding/assist`, {
+      const data = await apiRequest<{ content: string }>('/coding/assist', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token}`,
-        },
         body: JSON.stringify({
           problemTitle: problem.title,
           problemDescription: problem.description,
@@ -267,14 +250,9 @@ export function ProblemSolvingWorkspace() {
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error?.message || 'AI assist failed');
-      }
-
-      setAiResponses((prev) => ({ ...prev, [step]: data.data.content }));
-    } catch (err: any) {
-      toast.error(err.message || 'Error communicating with AI assistant');
+      setAiResponses((prev) => ({ ...prev, [step]: data.content }));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Error communicating with AI assistant');
     } finally {
       setAiLoading(false);
     }

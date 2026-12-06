@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
 import { Badge } from '@/components/ui/Badge.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { toast } from 'sonner';
 
 interface AdminKPIs {
@@ -57,6 +58,7 @@ interface AILog {
 export function AdminDashboardPage() {
   const cache = useQueryClient();
   const [activeTab, setActiveTab] = useState<'moderation' | 'ai'>('moderation');
+  const [pendingRemove, setPendingRemove] = useState<ModerationReport | null>(null);
   const overview = useQuery({
     queryKey: ['admin-overview'],
     queryFn: async ({ signal }) => {
@@ -74,8 +76,12 @@ export function AdminDashboardPage() {
     mutationFn: ({ id, action }: { id: string; action: 'resolve' | 'dismiss' | 'remove' }) =>
       apiRequest('/admin/moderation/' + id, { method: 'POST', body: JSON.stringify({ action }) }),
     onSuccess: () => {
+      setPendingRemove(null);
       void cache.invalidateQueries({ queryKey: ['admin-overview'] });
       toast.success('Report updated.');
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Unable to update moderation report.');
     },
   });
   function handleModerate(id: string, action: 'resolve' | 'dismiss' | 'remove') {
@@ -225,7 +231,10 @@ export function AdminDashboardPage() {
                             </Button>
                             <Button
                               size="sm"
-                              onClick={() => handleModerate(r.id, 'remove')}
+                              onClick={() => {
+                                moderation.reset();
+                                setPendingRemove(r);
+                              }}
                               variant="danger"
                             >
                               Remove
@@ -285,6 +294,23 @@ export function AdminDashboardPage() {
             </div>
           )}
         </>
+      )}
+      {pendingRemove && (
+        <ConfirmDialog
+          title={`Remove reported ${pendingRemove.target_type}?`}
+          description="This permanently deletes the reported content and marks the moderation report as resolved."
+          consequences={[
+            `Target: ${pendingRemove.target_type}`,
+            `Reason: ${pendingRemove.reason}`,
+          ]}
+          action="Remove content"
+          onClose={() => setPendingRemove(null)}
+          onConfirm={() => {
+            if (!moderation.isPending) moderation.mutate({ id: pendingRemove.id, action: 'remove' });
+          }}
+          pending={moderation.isPending}
+          error={moderation.error?.message}
+        />
       )}
     </div>
   );

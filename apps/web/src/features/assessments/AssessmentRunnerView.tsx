@@ -15,6 +15,7 @@ import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { formatTimestamp } from '@/lib/utils.ts';
 
@@ -237,6 +238,7 @@ function AssessmentPage({ id }: { id: string }) {
   });
   const [changes, setChanges] = useState<AssessmentAnswers | null>(null);
   const [draftError, setDraftError] = useState(false);
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [index, setIndex] = useState(0);
   const [now, setNow] = useState(Date.now);
   const assessment = query.data;
@@ -252,6 +254,7 @@ function AssessmentPage({ id }: { id: string }) {
         body: JSON.stringify({ answers }),
       }),
     onSuccess: (data) => {
+      setConfirmSubmit(false);
       cache.setQueryData<Detail>(queryKey, (value) => value && { ...value, result: data });
       void cache.invalidateQueries({ queryKey: ['assessment-history', user] });
     },
@@ -418,18 +421,32 @@ function AssessmentPage({ id }: { id: string }) {
               className="sm:ml-auto"
               isLoading={submit.isPending}
               onClick={() => {
-                if (
-                  window.confirm(
-                    `Submit this assessment? ${questions.length - answered} unanswered.`,
-                  )
-                )
-                  submit.mutate();
+                submit.reset();
+                setConfirmSubmit(true);
               }}
             >
               Submit assessment
             </Button>
           </div>
         </Card>
+      )}
+      {confirmSubmit && (
+        <ConfirmDialog
+          title="Submit assessment?"
+          description={
+            questions.length - answered > 0
+              ? `You still have ${questions.length - answered} unanswered question${questions.length - answered === 1 ? '' : 's'}. You cannot edit answers after submitting.`
+              : 'Your answers will be graded right away and cannot be edited afterward.'
+          }
+          action="Submit assessment"
+          variant="default"
+          onClose={() => setConfirmSubmit(false)}
+          onConfirm={() => {
+            if (!submit.isPending) submit.mutate();
+          }}
+          pending={submit.isPending}
+          error={submit.error?.message}
+        />
       )}
     </div>
   );

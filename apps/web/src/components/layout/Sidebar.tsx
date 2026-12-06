@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   BookOpen,
@@ -131,8 +131,11 @@ function WorkspaceNav({ collapsed = false, label }: { collapsed?: boolean; label
   );
 }
 
-export function Sidebar() {
-  const { sidebarCollapsed, toggleSidebar, mobileMenuOpen, setMobileMenuOpen } = useUIStore();
+export const Sidebar = memo(function Sidebar() {
+  const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
+  const toggleSidebar = useUIStore((state) => state.toggleSidebar);
+  const mobileMenuOpen = useUIStore((state) => state.mobileMenuOpen);
+  const setMobileMenuOpen = useUIStore((state) => state.setMobileMenuOpen);
   const { pathname } = useLocation();
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -198,4 +201,4 @@ export function Sidebar() {
       </aside>
     </>
   );
-}
+});

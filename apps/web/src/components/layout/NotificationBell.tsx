@@ -2,7 +2,7 @@ import * as Popover from '@radix-ui/react-popover';
 import { apiRequest } from '@/lib/api.ts';
 import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { supabase } from '@/lib/supabase.ts';
-import { useState, useEffect } from 'react';
+import { memo, useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck, ExternalLink } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore.ts';
@@ -19,14 +19,14 @@ interface NotificationItem {
   created_at: string;
 }
 
-export function NotificationBell() {
-  const { session, isLoading } = useAuthStore();
+export const NotificationBell = memo(function NotificationBell() {
+  const userId = useAuthStore((state) => state.session?.user.id);
+  const isLoading = useAuthStore((state) => state.isLoading);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
 
-  const userId = session?.user.id;
   useEffect(() => {
     if (!userId || isLoading) return;
     let active = true;
@@ -95,19 +95,18 @@ export function NotificationBell() {
   });
 
   const unreadCount = count.data?.count ?? 0;
-  const notifications = list.data?.notifications ?? [];
-
-  const todayNotifications = notifications.filter((n) => {
-    const d = new Date(n.created_at);
-    const today = new Date();
-    return d.toDateString() === today.toDateString();
-  });
-
-  const earlierNotifications = notifications.filter((n) => {
-    const d = new Date(n.created_at);
-    const today = new Date();
-    return d.toDateString() !== today.toDateString();
-  });
+  const { todayNotifications, earlierNotifications } = useMemo(() => {
+    if (!isOpen) return { todayNotifications: [], earlierNotifications: [] };
+    const notifications = list.data?.notifications ?? [];
+    const todayKey = new Date().toDateString();
+    const today: NotificationItem[] = [];
+    const earlier: NotificationItem[] = [];
+    for (const n of notifications) {
+      if (new Date(n.created_at).toDateString() === todayKey) today.push(n);
+      else earlier.push(n);
+    }
+    return { todayNotifications: today, earlierNotifications: earlier };
+  }, [isOpen, list.data?.notifications]);
 
   function handleItemClick(n: NotificationItem) {
     if (!n.is_read) {
@@ -135,10 +134,7 @@ export function NotificationBell() {
         >
           <Bell size={18} strokeWidth={1.5} />
           {unreadCount > 0 && (
-            <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-primary" />
-            </span>
+            <span className="absolute top-2 right-2 inline-flex h-2 w-2 rounded-full bg-primary" />
           )}
         </button>
 
@@ -191,7 +187,7 @@ export function NotificationBell() {
               </div>
             ) : list.isLoading ? (
               <div className="p-6 text-center text-xs text-text-muted">Loading notifications…</div>
-            ) : notifications.length === 0 ? (
+            ) : todayNotifications.length === 0 && earlierNotifications.length === 0 ? (
               <div className="p-8 text-center">
                 <Bell size={24} className="mx-auto text-text-muted/40 mb-2" />
                 <p className="text-xs font-medium text-text-default">All caught up</p>
@@ -227,7 +223,7 @@ export function NotificationBell() {
       </Popover.Portal>
     </Popover.Root>
   );
-}
+});
 
 function NotificationRow({ item, onClick }: { item: NotificationItem; onClick: () => void }) {
   return (

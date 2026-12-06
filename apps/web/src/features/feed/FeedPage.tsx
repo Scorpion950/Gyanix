@@ -7,7 +7,10 @@ import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
+import { Modal } from '@/components/ui/Modal.tsx';
+import { toast } from 'sonner';
 
 type Author = { username: string; display_name: string };
 type Community = { id: string; name: string; slug: string; isMember: boolean; role?: string };
@@ -318,6 +321,10 @@ function PostCard({
   const [reply, setReply] = useState<string>();
   const [text, setText] = useState('');
   const [notice, setNotice] = useState('');
+  const [confirmAction, setConfirmAction] = useState<'delete-post' | 'hide-post' | null>(null);
+  const [deletingComment, setDeletingComment] = useState<Comment | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportDetails, setReportDetails] = useState('');
   const comments = useQuery({
     queryKey: ['comments', post.id],
     enabled: open,
@@ -350,12 +357,30 @@ function PostCard({
     },
   });
   const actions = useMutation({
-    mutationFn: ({ path, method, body }: { path: string; method: string; body?: string }) =>
+    mutationFn: ({ path, method, body }: { path: string; method: string; body?: string; kind?: 'report' | 'delete-post' | 'hide-post' | 'restore-post' | 'delete-comment' }) =>
       apiRequest(path, { method, ...(body && { body }) }),
-    onSuccess: (_, { path }) => {
-      if (path === '/feed/reports') setNotice('Report submitted.');
+    onSuccess: (_, variables) => {
+      if (variables.kind === 'report') {
+        setReportOpen(false);
+        setReportDetails('');
+        setNotice('Report submitted.');
+        toast.success('Report submitted.');
+      } else if (variables.kind === 'delete-post') {
+        setConfirmAction(null);
+        toast.success('Post deleted.');
+      } else if (variables.kind === 'hide-post') {
+        setConfirmAction(null);
+        toast.success('Post hidden from community feed.');
+      } else if (variables.kind === 'restore-post') {
+        toast.success('Post restored.');
+      } else if (variables.kind === 'delete-comment') {
+        setDeletingComment(null);
+        void comments.refetch();
+        toast.success('Comment deleted.');
+      }
       refresh();
     },
+    onError: (err: Error) => toast.error(err.message),
   });
   if (edit)
     return (
@@ -369,20 +394,6 @@ function PostCard({
         }}
       />
     );
-  const report = () => {
-    const details = window.prompt('Describe what should be reviewed.');
-    if (details?.trim())
-      actions.mutate({
-        path: '/feed/reports',
-        method: 'POST',
-        body: JSON.stringify({
-          targetType: 'post',
-          targetId: post.id,
-          reason: 'other',
-          details: details.slice(0, 1000),
-        }),
-      });
-  };
   return (
     <Card className="min-w-0 space-y-3 p-4 sm:p-5">
       <header className="flex flex-wrap gap-2 text-sm text-text-muted">
@@ -474,12 +485,16 @@ function PostCard({
             disabled={actions.isPending}
             onClick={() => {
               const hidden = !post.community_hidden;
-              if (!hidden || window.confirm('Hide this post from the community feed?')) {
+              if (!hidden) {
                 actions.mutate({
+                  kind: 'restore-post',
                   path: `/feed/posts/${post.id}/moderation`,
                   method: 'PUT',
                   body: JSON.stringify({ hidden }),
                 });
+              } else {
+                actions.reset();
+                setConfirmAction('hide-post');
               }
             }}
           >
@@ -494,16 +509,25 @@ function PostCard({
             <Button
               variant="ghost"
               size="sm"
+              className="text-danger hover:bg-danger/10"
               onClick={() => {
-                if (window.confirm('Delete this post?'))
-                  actions.mutate({ path: `/feed/posts/${post.id}`, method: 'DELETE' });
+                actions.reset();
+                setConfirmAction('delete-post');
               }}
             >
               Delete
             </Button>
           </>
         ) : (
-          <Button variant="ghost" size="sm" onClick={report}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              actions.reset();
+              setReportDetails('');
+              setReportOpen(true);
+            }}
+          >
             Report
           </Button>
         )}
@@ -525,7 +549,15 @@ function PostCard({
       {open && (
         <div className="space-y-3 border-t border-border pt-2">
           {comments.isPending && <p role="status">Loading comments…</p>}
-          <CommentList items={comments.data ?? []} reply={setReply} />
+          <CommentList
+            items={comments.data ?? []}
+            userId={userId}
+            reply={setReply}
+            onDelete={(item) => {
+              actions.reset();
+              setDeletingComment(item);
+            }}
+          />
           <form
             className="space-y-2"
             onSubmit={(event) => {
@@ -554,17 +586,138 @@ function PostCard({
           </form>
         </div>
       )}
+      {confirmAction && (
+        <ConfirmDialog
+          title={confirmAction === 'delete-post' ? 'Delete post?' : 'Hide post from feed?'}
+          itemName={post.title ?? undefined}
+          description={
+            confirmAction === 'delete-post'
+              ? 'This permanently deletes your post and all its comments.'
+              : 'Hidden posts are moved to moderation review until restored.'
+          }
+          action={confirmAction === 'delete-post' ? 'Delete post' : 'Hide post'}
+          pending={actions.isPending}
+          error={actions.error?.message}
+          onClose={() => {
+            if (!actions.isPending) {
+              actions.reset();
+              setConfirmAction(null);
+            }
+          }}
+          onConfirm={() => {
+            if (confirmAction === 'delete-post') {
+              actions.mutate({
+                kind: 'delete-post',
+                path: `/feed/posts/${post.id}`,
+                method: 'DELETE',
+              });
+            } else {
+              actions.mutate({
+                kind: 'hide-post',
+                path: `/feed/posts/${post.id}/moderation`,
+                method: 'PUT',
+                body: JSON.stringify({ hidden: true }),
+              });
+            }
+          }}
+        />
+      )}
+      {deletingComment && (
+        <ConfirmDialog
+          title="Delete comment?"
+          description="This permanently removes your comment and any nested replies to it."
+          action="Delete comment"
+          pending={actions.isPending}
+          error={actions.error?.message}
+          onClose={() => {
+            if (!actions.isPending) {
+              actions.reset();
+              setDeletingComment(null);
+            }
+          }}
+          onConfirm={() =>
+            actions.mutate({
+              kind: 'delete-comment',
+              path: `/feed/comments/${deletingComment.id}`,
+              method: 'DELETE',
+            })
+          }
+        />
+      )}
+      {reportOpen && (
+        <Modal
+          isOpen
+          title="Report post"
+          onClose={() => {
+            if (!actions.isPending) setReportOpen(false);
+          }}
+        >
+          <Card className="space-y-4 border border-border bg-surface p-5 shadow-popover sm:p-6">
+            <h2 className="text-lg font-heading font-semibold">Report post</h2>
+            <p className="text-xs text-text-secondary">
+              Describe what should be reviewed by moderators.
+            </p>
+            <textarea
+              className="workspace-textarea min-h-24 w-full"
+              placeholder="Explain what happened…"
+              value={reportDetails}
+              maxLength={1000}
+              onChange={(event) => setReportDetails(event.target.value)}
+            />
+            {actions.error && (
+              <p role="alert" className="text-xs text-danger">
+                {actions.error.message}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={actions.isPending}
+                onClick={() => setReportOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                isLoading={actions.isPending}
+                disabled={!reportDetails.trim() || actions.isPending}
+                onClick={() =>
+                  actions.mutate({
+                    kind: 'report',
+                    path: '/feed/reports',
+                    method: 'POST',
+                    body: JSON.stringify({
+                      targetType: 'post',
+                      targetId: post.id,
+                      reason: 'other',
+                      details: reportDetails.trim().slice(0, 1000),
+                    }),
+                  })
+                }
+              >
+                Submit report
+              </Button>
+            </div>
+          </Card>
+        </Modal>
+      )}
     </Card>
   );
 }
 
 function CommentList({
   items,
+  userId,
   reply,
+  onDelete,
   depth = 0,
 }: {
   items: Comment[];
+  userId?: string | undefined;
   reply: (id: string) => void;
+  onDelete: (item: Comment) => void;
   depth?: number;
 }) {
   return (
@@ -573,11 +726,24 @@ function CommentList({
         <li key={item.id} className={depth && depth < 4 ? 'border-l border-border pl-3' : ''}>
           <strong className="text-sm">{item.author?.display_name ?? 'Gyanix learner'}</strong>
           <p className="whitespace-pre-wrap break-words">{item.content}</p>
-          <button className="text-sm text-primary" type="button" onClick={() => reply(item.id)}>
-            Reply
-          </button>
+          <div className="flex items-center gap-3 text-sm">
+            <button className="text-primary" type="button" onClick={() => reply(item.id)}>
+              Reply
+            </button>
+            {userId === item.author_id && (
+              <button className="text-danger" type="button" onClick={() => onDelete(item)}>
+                Delete
+              </button>
+            )}
+          </div>
           {!!item.replies.length && (
-            <CommentList items={item.replies} reply={reply} depth={depth + 1} />
+            <CommentList
+              items={item.replies}
+              userId={userId}
+              reply={reply}
+              onDelete={onDelete}
+              depth={depth + 1}
+            />
           )}
         </li>
       ))}

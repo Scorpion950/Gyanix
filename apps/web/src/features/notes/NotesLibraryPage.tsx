@@ -6,11 +6,13 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, FileText, Pin, Plus, Search, Star, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { cn, formatTimestamp } from '@/lib/utils.ts';
 import { clearNoteDraft, setNoteDraft, useNoteWorkspace, type NoteDraft } from './noteWorkspace.ts';
+import { toast } from 'sonner';
 
 type Note = {
   id: string;
@@ -75,6 +77,8 @@ export function NotesLibraryPage() {
   const [showImportant, setShowImportant] = useState(false);
   const [editSubject, setEditSubject] = useState(false);
   const [subjectName, setSubjectName] = useState('');
+  const [confirmDeleteNote, setConfirmDeleteNote] = useState(false);
+  const [confirmDeleteSubject, setConfirmDeleteSubject] = useState(false);
   const [preview, setPreview] = useState(false);
   const notesKey = ['notes', userId];
   const subjectsKey = ['note-subjects', userId];
@@ -144,8 +148,25 @@ export function NotesLibraryPage() {
     mutationFn: (id: string) => apiRequest(`/notes/${id}`, { method: 'DELETE' }),
     onSuccess: (_, id) => {
       clearNoteDraft(id, null);
+      cache.removeQueries({ queryKey: ['note-detail', userId, id] });
       void cache.invalidateQueries({ queryKey: notesKey });
+      void cache.invalidateQueries({ queryKey: ['overview-notes'] });
+      setConfirmDeleteNote(false);
+      toast.success('Note deleted.');
     },
+    onError: (err: Error) => toast.error(err.message),
+  });
+  const removeSubject = useMutation({
+    mutationFn: (subjectId: string) =>
+      apiRequest(`/notes/collections/${subjectId}`, { method: 'DELETE' }),
+    onSuccess: (_, subjectId) => {
+      if (subject === subjectId) setSubject('');
+      setConfirmDeleteSubject(false);
+      void cache.invalidateQueries({ queryKey: subjectsKey });
+      void cache.invalidateQueries({ queryKey: notesKey });
+      toast.success('Subject deleted. Notes in that subject remain in your library.');
+    },
+    onError: (err: Error) => toast.error(err.message),
   });
   const createSubject = useMutation({
     mutationFn: () =>
@@ -253,6 +274,20 @@ export function NotesLibraryPage() {
               >
                 <Plus size={16} /> Add subject
               </Button>
+              {subject && (
+                <Button
+                  className="min-h-11 text-danger hover:bg-danger/10"
+                  type="button"
+                  variant="ghost"
+                  disabled={removeSubject.isPending}
+                  onClick={() => {
+                    removeSubject.reset();
+                    setConfirmDeleteSubject(true);
+                  }}
+                >
+                  <Trash2 size={15} /> Delete subject
+                </Button>
+              )}
             </div>
             {editSubject && (
               <form
@@ -557,16 +592,8 @@ export function NotesLibraryPage() {
                       className="ml-auto text-danger"
                       disabled={save.isPending || remove.isPending}
                       onClick={() => {
-                        if (
-                          !window.confirm(
-                            selected === newNote
-                              ? 'Discard this draft?'
-                              : 'Delete this saved note?',
-                          )
-                        )
-                          return;
-                        if (selected === newNote) clearNoteDraft(selected, null);
-                        else remove.mutate(selected);
+                        remove.reset();
+                        setConfirmDeleteNote(true);
                       }}
                     >
                       <Trash2 size={15} /> {selected === newNote ? 'Discard draft' : 'Delete note'}
@@ -588,6 +615,52 @@ export function NotesLibraryPage() {
           </p>
         )}
       </div>
+      {confirmDeleteNote && selected && (
+        <ConfirmDialog
+          title={selected === newNote ? 'Discard draft?' : 'Delete note?'}
+          itemName={draft.title || 'Untitled note'}
+          description={
+            selected === newNote
+              ? 'Your unsaved draft content will be discarded.'
+              : 'This permanently removes this saved note from your library.'
+          }
+          action={selected === newNote ? 'Discard draft' : 'Delete note'}
+          pending={remove.isPending}
+          error={remove.error?.message}
+          onClose={() => {
+            if (!remove.isPending) {
+              remove.reset();
+              setConfirmDeleteNote(false);
+            }
+          }}
+          onConfirm={() => {
+            if (selected === newNote) {
+              clearNoteDraft(selected, null);
+              setConfirmDeleteNote(false);
+              toast.info('Draft discarded.');
+            } else {
+              remove.mutate(selected);
+            }
+          }}
+        />
+      )}
+      {confirmDeleteSubject && subject && (
+        <ConfirmDialog
+          title="Delete subject?"
+          itemName={subjectTitles.get(subject)}
+          description="Deleting this subject removes the subject tag. Notes assigned to it remain safely in your library."
+          action="Delete subject"
+          pending={removeSubject.isPending}
+          error={removeSubject.error?.message}
+          onClose={() => {
+            if (!removeSubject.isPending) {
+              removeSubject.reset();
+              setConfirmDeleteSubject(false);
+            }
+          }}
+          onConfirm={() => removeSubject.mutate(subject)}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { assertDb } from './database.js';
+import { assertDb, visibleRecord } from './database.js';
 import { supabaseAdmin } from '../config/supabase.js';
 
 export const adminService = {
@@ -59,20 +59,28 @@ export const adminService = {
    * Take moderation action on reported content
    */
   async moderateReport(adminId: string, reportId: string, action: 'resolve' | 'dismiss' | 'remove') {
-    const { data: report, error: rErr } = await supabaseAdmin
+    const { data: reportRow, error: rErr } = await supabaseAdmin
       .from('content_reports')
       .select('*')
       .eq('id', reportId)
-      .single();
+      .maybeSingle();
 
-    if (rErr || !report) throw new Error('Report not found');
+    const report = visibleRecord(reportRow, rErr, 'Report');
 
-    if (action === 'remove' && report.target_type === 'post') {
-      // Mark post removed
-      await supabaseAdmin
-        .from('posts')
-        .update({ moderation_status: 'removed' })
-        .eq('id', report.target_id);
+    if (action === 'remove') {
+      if (report.target_type === 'post') {
+        const { error: postErr } = await supabaseAdmin
+          .from('posts')
+          .update({ moderation_status: 'removed' })
+          .eq('id', report.target_id);
+        assertDb(postErr);
+      } else if (report.target_type === 'comment') {
+        const { error: commentErr } = await supabaseAdmin
+          .from('comments')
+          .delete()
+          .eq('id', report.target_id);
+        assertDb(commentErr);
+      }
     }
 
     const newStatus = action === 'dismiss' ? 'dismissed' : 'resolved';

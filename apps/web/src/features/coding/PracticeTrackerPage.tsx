@@ -6,7 +6,9 @@ import { Bookmark, ExternalLink, Plus } from 'lucide-react';
 import { apiRequest } from '@/lib/api.ts';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
+import { toast } from 'sonner';
 
 const topics = [
   'Arrays',
@@ -401,6 +403,7 @@ function PracticeForm({
   onSave: () => void;
 }) {
   const saved = entry !== true && 'id' in entry ? entry : null;
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const save = useMutation({
     mutationFn: (form: FormData) => {
       const at = String(form.get('revision') || '');
@@ -424,7 +427,11 @@ function PracticeForm({
   });
   const remove = useMutation({
     mutationFn: () => apiRequest(`/coding/practice/${saved?.id}`, { method: 'DELETE' }),
-    onSuccess: onSave,
+    onSuccess: () => {
+      setConfirmDelete(false);
+      toast.success('Practice record deleted.');
+      onSave();
+    },
   });
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -533,7 +540,8 @@ function PracticeForm({
               variant="ghost"
               disabled={remove.isPending}
               onClick={() => {
-                if (window.confirm('Delete this practice record?')) remove.mutate();
+                remove.reset();
+                setConfirmDelete(true);
               }}
             >
               Delete
@@ -541,6 +549,21 @@ function PracticeForm({
           )}
         </div>
       </form>
+      {confirmDelete && saved && (
+        <ConfirmDialog
+          title="Delete practice record?"
+          itemName={saved.title}
+          description="This permanently removes this practice record from your tracker."
+          consequences={['The saved solution notes and revision history for this entry will be removed.']}
+          action="Delete record"
+          onClose={() => setConfirmDelete(false)}
+          onConfirm={() => {
+            if (!remove.isPending) remove.mutate();
+          }}
+          pending={remove.isPending}
+          error={remove.error?.message}
+        />
+      )}
     </Card>
   );
 }

@@ -1,14 +1,23 @@
 import { Select } from '@/components/ui/ValuePicker.tsx';
 import { pollWithBackoff } from '@/lib/queryClient.ts';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Calendar, Plus, Users } from 'lucide-react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Item as ActionMenuItem } from '@radix-ui/react-dropdown-menu';
+import { Calendar, FolderOpen, MoreHorizontal, Plus, Trash2, Users } from 'lucide-react';
 import { apiRequest } from '@/lib/api.ts';
+import {
+  ActionMenu,
+  ActionMenuContent,
+  ActionMenuSeparator,
+  ActionMenuTrigger,
+} from '@/components/ui/ActionMenu.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { useAuthStore } from '@/stores/authStore.ts';
+import { toast } from 'sonner';
 import type { PlaybackControlMode } from '@gyanix/shared';
 
 type Room = {
@@ -17,6 +26,7 @@ type Room = {
   topic: string;
   description: string;
   visibility: string;
+  host_id?: string | null;
   host_name: string | null;
   participant_count: number;
   max_participants: number;
@@ -27,6 +37,7 @@ type Room = {
 
 export function StudyRoomsListPage() {
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const cache = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
@@ -34,6 +45,14 @@ export function StudyRoomsListPage() {
   const [controlMode, setControlMode] = useState<PlaybackControlMode>('host_only');
   const [code, setCode] = useState('');
   const [pin, setPin] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Room | null>(null);
+  const [dismissedNotice, setDismissedNotice] = useState(false);
+  const deletingRef = useRef(false);
+  const roomDeletedNotice =
+    !dismissedNotice &&
+    typeof (location.state as { roomDeletedNotice?: unknown } | null)?.roomDeletedNotice === 'string'
+      ? (location.state as { roomDeletedNotice: string }).roomDeletedNotice
+      : '';
   const userId = useAuthStore((state) => state.session?.user.id);
   const isAuthLoading = useAuthStore((state) => state.isLoading);
   const rooms = useQuery({
@@ -89,6 +108,7 @@ export function StudyRoomsListPage() {
         visibility: input.visibility,
         participant_count: 1,
         max_participants: input.maxParticipants,
+        host_id: userId ?? null,
         host_name: null,
         invited: false,
         joined: true,
@@ -102,7 +122,32 @@ export function StudyRoomsListPage() {
         ...current.filter((room) => room.id !== created.id),
       ]);
       void cache.invalidateQueries({ queryKey: roomListKey, refetchType: 'none' });
+      void cache.invalidateQueries({ queryKey: ['overview-rooms'] });
       navigate(`/rooms/${created.id}`);
+    },
+  });
+  const deleteRoom = useMutation({
+    mutationFn: (id: string) => apiRequest<{ id: string }>(`/rooms/${id}`, { method: 'DELETE' }),
+    onSuccess: async (_, id) => {
+      await cache.cancelQueries({ queryKey: roomListKey });
+      cache.setQueryData<Room[]>(roomListKey, (current) =>
+        current?.filter((room) => room.id !== id),
+      );
+      cache.removeQueries({ queryKey: ['study-room', id] });
+      cache.removeQueries({ queryKey: ['room-chat', id] });
+      cache.removeQueries({ queryKey: ['study-room-preview', id] });
+      void cache.invalidateQueries({ queryKey: roomListKey });
+      void cache.invalidateQueries({ queryKey: ['overview-rooms'] });
+      void cache.invalidateQueries({ queryKey: ['notifications-list'] });
+      void cache.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+      setDeleteTarget(null);
+      toast.success('Study room deleted successfully.');
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || 'Unable to delete this study room. Please try again.');
+    },
+    onSettled: () => {
+      deletingRef.current = false;
     },
   });
   const invitation = searchParams.get('invite');
@@ -121,6 +166,17 @@ export function StudyRoomsListPage() {
           {showCreate ? 'Close form' : 'Create room'}
         </Button>
       </header>
+      {roomDeletedNotice && (
+        <Card
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 border-border bg-surface-subtle px-4 py-3 text-xs text-text-secondary"
+        >
+          <span>{roomDeletedNotice}</span>
+          <Button size="sm" variant="ghost" onClick={() => setDismissedNotice(true)}>
+            Dismiss
+          </Button>
+        </Card>
+      )}
       {showCreate && (
         <Card className="p-4 sm:p-6">
           <form
@@ -260,55 +316,119 @@ export function StudyRoomsListPage() {
         <Card className="p-5 text-text-muted">There are no study rooms available to you yet.</Card>
       )}
       <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {ordered.map((room) => (
-          <li key={room.id}>
-            <Card className="flex h-full flex-col gap-2 p-4">
-              <div className="flex flex-wrap justify-between gap-1 text-xs text-text-muted">
-                <span>
-                  {room.invited
-                    ? 'Invited'
-                    : room.visibility === 'friends'
-                      ? 'Friends only'
-                      : room.visibility}
-                </span>
-                <span className="flex items-center gap-1">
-                  <Users size={14} /> {room.participant_count}/{room.max_participants}
-                </span>
-              </div>
-              <h2 className="break-words text-lg font-bold">{room.name}</h2>
-              <p className="break-words text-text-secondary">
-                {room.topic}
-                {room.description ? ` · ${room.description}` : ''}
-              </p>
-              {room.scheduled_at && (
-                <p className="flex gap-1 text-sm">
-                  <Calendar size={15} />
-                  {new Date(room.scheduled_at).toLocaleString()}
+        {ordered.map((room) => {
+          const isHost = Boolean(userId && room.host_id === userId);
+          return (
+            <li key={room.id}>
+              <Card className="flex h-full flex-col gap-2 p-4">
+                <div className="flex items-center justify-between gap-2 text-xs text-text-muted">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>
+                      {room.invited
+                        ? 'Invited'
+                        : room.visibility === 'friends'
+                          ? 'Friends only'
+                          : room.visibility}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Users size={14} /> {room.participant_count}/{room.max_participants}
+                    </span>
+                  </div>
+                  {isHost && (
+                    <ActionMenu>
+                      <ActionMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Manage ${room.name}`}
+                        >
+                          <MoreHorizontal size={16} />
+                        </Button>
+                      </ActionMenuTrigger>
+                      <ActionMenuContent aria-label={`Actions for ${room.name}`}>
+                        <ActionMenuItem
+                          className="dropdown-option"
+                          onSelect={() => navigate(`/rooms/${room.id}`)}
+                        >
+                          <FolderOpen size={14} aria-hidden="true" />
+                          <span>Open room</span>
+                        </ActionMenuItem>
+                        <ActionMenuSeparator className="dropdown-separator" />
+                        <ActionMenuItem
+                          className="dropdown-option text-danger"
+                          onSelect={() => {
+                            deleteRoom.reset();
+                            setDeleteTarget(room);
+                          }}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          <span>Delete room</span>
+                        </ActionMenuItem>
+                      </ActionMenuContent>
+                    </ActionMenu>
+                  )}
+                </div>
+                <h2 className="break-words text-lg font-bold">{room.name}</h2>
+                <p className="break-words text-text-secondary">
+                  {room.topic}
+                  {room.description ? ` · ${room.description}` : ''}
                 </p>
-              )}
-              <p className="text-sm text-text-muted">
-                Hosted by {room.host_name ?? 'Gyanix learner'}
-              </p>
-              <div className="mt-auto pt-2">
-                {room.joined ? (
-                  <Button asChild size="sm">
-                    <Link to={`/rooms/${room.id}`}>Open room</Link>
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={join.isPending}
-                    onClick={() => join.mutate(room.id)}
-                  >
-                    Join room
-                  </Button>
+                {room.scheduled_at && (
+                  <p className="flex gap-1 text-sm">
+                    <Calendar size={15} />
+                    {new Date(room.scheduled_at).toLocaleString()}
+                  </p>
                 )}
-              </div>
-            </Card>
-          </li>
-        ))}
+                <p className="text-sm text-text-muted">
+                  Hosted by {room.host_name ?? 'Gyanix learner'}
+                </p>
+                <div className="mt-auto pt-2">
+                  {room.joined ? (
+                    <Button asChild size="sm">
+                      <Link to={`/rooms/${room.id}`}>Open room</Link>
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={join.isPending}
+                      onClick={() => join.mutate(room.id)}
+                    >
+                      Join room
+                    </Button>
+                  )}
+                </div>
+              </Card>
+            </li>
+          );
+        })}
       </ul>
+      {deleteTarget && (
+        <ConfirmDialog
+          title="Delete study room?"
+          itemName={deleteTarget.name}
+          description="This permanently deletes this study room for you and all participants."
+          consequences={[
+            'Active participants are disconnected and synchronized playback stops.',
+            'Room memberships, invitations, room codes, and room chat messages are removed.',
+          ]}
+          action="Delete room"
+          pending={deleteRoom.isPending}
+          error={deleteRoom.error?.message}
+          onClose={() => {
+            if (!deleteRoom.isPending) {
+              deleteRoom.reset();
+              setDeleteTarget(null);
+            }
+          }}
+          onConfirm={() => {
+            if (deletingRef.current || deleteRoom.isPending) return;
+            deletingRef.current = true;
+            deleteRoom.mutate(deleteTarget.id);
+          }}
+        />
+      )}
     </div>
   );
 }

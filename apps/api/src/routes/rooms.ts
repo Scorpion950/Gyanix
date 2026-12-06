@@ -146,6 +146,13 @@ roomsRouter.patch(
   }),
 );
 roomsRouter.delete(
+  '/:id',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    res.json({ success: true, data: await roomService.deleteRoom(db, userId, roomId(req)) });
+  }),
+);
+roomsRouter.delete(
   '/:id/participants/:userId',
   asyncRoute(async (req, res) => {
     const { db, userId } = context(req);

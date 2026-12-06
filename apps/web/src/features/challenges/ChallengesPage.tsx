@@ -20,6 +20,8 @@ import { Input } from '@/components/ui/Input.tsx';
 import { Badge } from '@/components/ui/Badge.tsx';
 import { Avatar } from '@/components/ui/Avatar.tsx';
 import { Modal } from '@/components/ui/Modal.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
+import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { toast } from 'sonner';
 
@@ -58,8 +60,6 @@ interface Participant {
   joinedAt: string;
 }
 
-const apiRoot = (import.meta.env['VITE_API_URL'] || '/api').replace(/\/$/, '');
-
 export function ChallengesPage() {
   const { session } = useAuthStore();
   const [challenges, setChallenges] = useState<Challenge[]>([]);
@@ -90,21 +90,21 @@ export function ChallengesPage() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [loadingParticipants, setLoadingParticipants] = useState(false);
 
+  // Delete dialog
+  const [deleteTarget, setDeleteTarget] = useState<Challenge | null>(null);
+  const [deletingChallenge, setDeletingChallenge] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
   useEffect(() => {
     loadChallenges();
   }, []);
 
   const loadChallenges = async () => {
     try {
-      const res = await fetch(`${apiRoot}/challenges`, {
-        headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {},
-      });
-      const data = await res.json();
-      if (data.success && data.data) {
-        setChallenges(data.data);
-      }
-    } catch {
-      toast.error('Failed to load challenges');
+      const data = await apiRequest<Challenge[]>('/challenges');
+      setChallenges(Array.isArray(data) ? data : []);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to load challenges');
     } finally {
       setLoading(false);
     }
@@ -144,17 +144,11 @@ export function ChallengesPage() {
 
     setIsSubmittingForm(true);
     try {
-      const url = editingChallenge
-        ? `${apiRoot}/challenges/${editingChallenge.id}`
-        : `${apiRoot}/challenges`;
+      const path = editingChallenge ? `/challenges/${editingChallenge.id}` : '/challenges';
       const method = editingChallenge ? 'PATCH' : 'POST';
 
-      const res = await fetch(url, {
+      await apiRequest(path, {
         method,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token}`,
-        },
         body: JSON.stringify({
           title: formTitle.trim(),
           description: formDescription.trim(),
@@ -168,38 +162,33 @@ export function ChallengesPage() {
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error?.message || data.error || 'Failed to save challenge');
-      }
-
       toast.success(
         editingChallenge ? 'Challenge updated successfully!' : 'New challenge created!',
       );
       setShowCreateModal(false);
       loadChallenges();
-    } catch (err: any) {
-      toast.error(err.message || 'Error saving challenge');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Error saving challenge');
     } finally {
       setIsSubmittingForm(false);
     }
   };
 
-  const handleDeleteChallenge = async (ch: Challenge) => {
-    if (!window.confirm(`Are you sure you want to delete challenge "${ch.title}"?`)) return;
+  const handleConfirmDeleteChallenge = async () => {
+    if (!deleteTarget || deletingChallenge) return;
+    setDeletingChallenge(true);
+    setDeleteError('');
     try {
-      const res = await fetch(`${apiRoot}/challenges/${ch.id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${session?.access_token}` },
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error?.message || data.error || 'Failed to delete challenge');
-      }
+      await apiRequest(`/challenges/${deleteTarget.id}`, { method: 'DELETE' });
       toast.success('Challenge deleted successfully');
-      setChallenges((prev) => prev.filter((c) => c.id !== ch.id));
-    } catch (err: any) {
-      toast.error(err.message || 'Error deleting challenge');
+      setChallenges((prev) => prev.filter((c) => c.id !== deleteTarget.id));
+      setDeleteTarget(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error deleting challenge';
+      setDeleteError(msg);
+      toast.error(msg);
+    } finally {
+      setDeletingChallenge(false);
     }
   };
 
@@ -208,15 +197,10 @@ export function ChallengesPage() {
     setLoadingParticipants(true);
     setParticipants([]);
     try {
-      const res = await fetch(`${apiRoot}/challenges/${ch.id}/participants`, {
-        headers: { Authorization: `Bearer ${session?.access_token}` },
-      });
-      const data = await res.json();
-      if (data.success && data.data) {
-        setParticipants(data.data);
-      }
-    } catch {
-      toast.error('Failed to load participants');
+      const data = await apiRequest<Participant[]>(`/challenges/${ch.id}/participants`);
+      setParticipants(Array.isArray(data) ? data : []);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to load participants');
     } finally {
       setLoadingParticipants(false);
     }
@@ -224,29 +208,15 @@ export function ChallengesPage() {
 
   const handleJoin = async (challengeId: string) => {
     try {
-      const res = await fetch(`${apiRoot}/challenges/join`, {
+      await apiRequest('/challenges/join', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token}`,
-        },
         body: JSON.stringify({ challengeId }),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        const errorMsg =
-          data?.error?.message ||
-          data?.error ||
-          (Array.isArray(data) ? data[0]?.message : null) ||
-          'Failed to join challenge';
-        throw new Error(errorMsg);
-      }
-
       toast.success('Enrolled in challenge! Let’s crush day 1.');
       loadChallenges();
-    } catch (err: any) {
-      toast.error(err.message || 'Error joining challenge');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Error joining challenge');
     }
   };
 
@@ -256,12 +226,8 @@ export function ChallengesPage() {
 
     setIsLogging(true);
     try {
-      const res = await fetch(`${apiRoot}/challenges/log`, {
+      const data = await apiRequest<{ isCompleted?: boolean }>('/challenges/log', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token}`,
-        },
         body: JSON.stringify({
           challengeId: activeChallenge.id,
           dayNumber: activeChallenge.participation.current_day,
@@ -270,12 +236,7 @@ export function ChallengesPage() {
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error?.message || data.error || 'Failed to submit log');
-      }
-
-      if (data.data?.isCompleted) {
+      if (data?.isCompleted) {
         toast.success('🎉 Incredible work! You completed this challenge sprint!');
       } else {
         toast.success(
@@ -371,7 +332,10 @@ export function ChallengesPage() {
                             <Edit2 size={13} />
                           </button>
                           <button
-                            onClick={() => handleDeleteChallenge(ch)}
+                            onClick={() => {
+                              setDeleteError('');
+                              setDeleteTarget(ch);
+                            }}
                             className="p-1 rounded text-text-muted hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
                             title="Delete Challenge (Creator only)"
                           >
@@ -390,7 +354,7 @@ export function ChallengesPage() {
                         {ch.starts_at
                           ? `Starts ${new Date(ch.starts_at).toLocaleDateString()}`
                           : ''}
-                        {ch.ends_at ? ` ? Ends ${new Date(ch.ends_at).toLocaleDateString()}` : ''}
+                        {ch.ends_at ? ` · Ends ${new Date(ch.ends_at).toLocaleDateString()}` : ''}
                       </p>
                     )}
                     {(ch.rules || ch.goal) && (
@@ -765,6 +729,19 @@ export function ChallengesPage() {
           </div>
         )}
       </Modal>
+      {deleteTarget && (
+        <ConfirmDialog
+          title="Delete challenge?"
+          itemName={deleteTarget.title}
+          description="This permanently removes this sprint challenge for all participants."
+          consequences={['All sprint participants and daily progress logs for this challenge will be removed.']}
+          action="Delete challenge"
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={() => void handleConfirmDeleteChallenge()}
+          pending={deletingChallenge}
+          error={deleteError || undefined}
+        />
+      )}
     </div>
   );
 }

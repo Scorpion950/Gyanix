@@ -291,6 +291,41 @@ export const roomService = {
     assertDb(delInvite.error);
   },
 
+  async deleteRoom(db: Client, userId: string, id: string) {
+    const { data: meta, error: metaErr } = await supabaseAdmin
+      .from('study_rooms')
+      .select('id, name, host_id, is_active')
+      .eq('id', id)
+      .maybeSingle();
+    const existing = visibleRecord(meta, metaErr, 'Study room');
+    if (existing.host_id !== userId) {
+      throw createError('Only the room host can delete this study room.', 403, 'FORBIDDEN');
+    }
+
+    const { error: rpcError } = await db.rpc('delete_study_room', { target: id });
+    if (rpcError) {
+      if (!isSchemaMismatchError(rpcError)) assertDb(rpcError);
+      const { error: notifErr } = await supabaseAdmin
+        .from('notifications')
+        .delete()
+        .in('action_url', [`/rooms/${id}`, `/rooms?invite=${id}`]);
+      assertDb(notifErr);
+      const { error: delErr } = await supabaseAdmin
+        .from('study_rooms')
+        .delete()
+        .eq('id', id)
+        .eq('host_id', userId);
+      assertDb(delErr);
+    }
+
+    await supabaseAdmin
+      .channel(`study-room:${id}`)
+      .httpSend('room_deleted', { roomId: id, roomName: existing.name })
+      .catch(() => {});
+
+    return { id };
+  },
+
   async getRoom(db: Client, id: string) {
     const fetchRoom = (fields: string) =>
       db

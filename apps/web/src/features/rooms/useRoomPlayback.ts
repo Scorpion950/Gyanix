@@ -327,6 +327,23 @@ export function useRoomPlayback<T extends RoomPlayback>(
     }
   }
 
+  const stop = useCallback(() => {
+    request.current?.abort();
+    outgoing.current.length = 0;
+    pending.current = undefined;
+    const active = player.current;
+    if (active) {
+      window.clearTimeout(active.settling?.timer);
+      try {
+        active.instance.pauseVideo();
+      } catch {
+        // Ignore player teardown errors if iframe already unmounted.
+      }
+      player.current = undefined;
+    }
+    setPreview(undefined);
+  }, []);
+
   return {
     videoId,
     state,
@@ -334,6 +351,7 @@ export function useRoomPlayback<T extends RoomPlayback>(
     error,
     serverNow,
     publish,
+    stop,
     onReady,
     onState,
     onUnavailable(instance: YouTubePlayerHandle) {

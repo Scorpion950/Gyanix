@@ -262,14 +262,11 @@ learningPathsRouter.patch(
 learningPathsRouter.delete(
   '/folders/:id',
   asyncRoute(async (req, res) => {
-    const { db } = context(req);
-    const { data, error } = await db
-      .from('path_folders')
-      .delete()
-      .eq('id', recordId.parse(req.params['id']))
-      .select('id')
-      .maybeSingle();
-    res.json({ success: true, data: visibleRecord(data, error, 'Section') });
+    const { db, userId } = context(req);
+    res.json({
+      success: true,
+      data: await paths.deleteFolder(db, userId, recordId.parse(req.params['id'])),
+    });
   }),
 );
 
@@ -295,6 +292,16 @@ learningPathsRouter.patch(
         recordId.parse(req.params['id']),
         UpdateLearningPathSchema.parse(req.body),
       ),
+    });
+  }),
+);
+learningPathsRouter.delete(
+  '/:id',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    res.json({
+      success: true,
+      data: await paths.deletePath(db, userId, recordId.parse(req.params['id'])),
     });
   }),
 );

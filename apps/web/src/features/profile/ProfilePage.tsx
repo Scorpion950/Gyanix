@@ -26,9 +26,11 @@ import { Avatar } from '@/components/ui/Avatar.tsx';
 import { Badge } from '@/components/ui/Badge.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { apiRequest } from '@/lib/api.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
+import { toast } from 'sonner';
 import { PrivacyPreferences } from './PrivacyPreferences.tsx';
 import { PlaygroundPreference } from './PlaygroundPreference.tsx';
 
@@ -109,6 +111,7 @@ export function ProfilePage() {
   const cache = useQueryClient();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
+  const [confirmSocial, setConfirmSocial] = useState<'unfriend' | 'block' | null>(null);
 
   const own = useQuery({
     queryKey: ['my-profile', userId],
@@ -142,11 +145,16 @@ export function ProfilePage() {
         method: 'POST',
         body: JSON.stringify({ action }),
       }),
-    onSuccess: (data) => {
+    onSuccess: (data, action) => {
+      setConfirmSocial(null);
       cache.setQueryData(relationKey, data);
       void cache.invalidateQueries({ queryKey: ['profile'] });
       void cache.invalidateQueries({ queryKey: ['relationships'] });
+      if (action === 'unfriend') toast.success('Friend removed.');
+      else if (action === 'block') toast.success('User blocked.');
+      else if (action === 'unblock') toast.success('User unblocked.');
     },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const update = useMutation({
@@ -321,7 +329,14 @@ export function ProfilePage() {
                   size="sm"
                   variant={relationship.isFriend ? 'secondary' : 'default'}
                   disabled={social.isPending}
-                  onClick={() => social.mutate(friendAction[0])}
+                  onClick={() => {
+                    if (friendAction[0] === 'unfriend') {
+                      social.reset();
+                      setConfirmSocial('unfriend');
+                    } else {
+                      social.mutate(friendAction[0]);
+                    }
+                  }}
                 >
                   {friendAction[1]}
                 </Button>
@@ -349,13 +364,38 @@ export function ProfilePage() {
               className="text-text-muted hover:text-danger"
               disabled={social.isPending}
               onClick={() => {
-                if (relationship.isBlocked || window.confirm(`Block @${profile.username}?`))
-                  social.mutate(relationship.isBlocked ? 'unblock' : 'block');
+                if (relationship.isBlocked) {
+                  social.mutate('unblock');
+                } else {
+                  social.reset();
+                  setConfirmSocial('block');
+                }
               }}
             >
               {relationship.isBlocked ? 'Unblock' : 'Block'}
             </Button>
           </div>
+        )}
+        {confirmSocial && (
+          <ConfirmDialog
+            title={confirmSocial === 'unfriend' ? 'Remove friend?' : 'Block user?'}
+            itemName={`${profile.display_name} (@${profile.username})`}
+            description={
+              confirmSocial === 'unfriend'
+                ? 'They will be removed from your friends list.'
+                : 'Blocking removes your friendship and prevents messages and room access between you.'
+            }
+            action={confirmSocial === 'unfriend' ? 'Remove friend' : 'Block user'}
+            pending={social.isPending}
+            error={social.error?.message}
+            onClose={() => {
+              if (!social.isPending) {
+                social.reset();
+                setConfirmSocial(null);
+              }
+            }}
+            onConfirm={() => social.mutate(confirmSocial)}
+          />
         )}
 
         {(relation.error || social.error) && (

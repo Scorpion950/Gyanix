@@ -9,6 +9,7 @@ import { ActionMenu, ActionMenuContent, ActionMenuTrigger } from '@/components/u
 import { Badge } from '@/components/ui/Badge.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { Modal } from '@/components/ui/Modal.tsx';
 import { usePeopleSearch } from '@/features/profile/usePeopleSearch.ts';
@@ -34,6 +35,7 @@ export function CommunitiesListPage() {
   const [editing, setEditing] = useState<Community | true | null>(null);
   const [members, setMembers] = useState<Community | null>(null);
   const [deleting, setDeleting] = useState<Community | null>(null);
+  const [leaving, setLeaving] = useState<Community | null>(null);
 
   const rows = useQuery({
     queryKey: ['feed-communities'],
@@ -51,7 +53,12 @@ export function CommunitiesListPage() {
         method: 'POST',
         body: JSON.stringify({ joined: !row.isMember }),
       }),
-    onSuccess: refresh,
+    onSuccess: (_, row) => {
+      setLeaving(null);
+      refresh();
+      toast.success(row.isMember ? `Left ${row.name}.` : `Joined ${row.name}.`);
+    },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const save = useMutation({
@@ -91,7 +98,10 @@ export function CommunitiesListPage() {
       void cache.invalidateQueries({ queryKey: ['feed-posts'] });
       void cache.invalidateQueries({ queryKey: ['projects'] });
       void cache.invalidateQueries({ queryKey: ['profile'] });
-      toast.success('Community deleted.');
+      toast.success('Community deleted successfully.');
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || 'Unable to delete this community. Please try again.');
     },
   });
 
@@ -287,7 +297,14 @@ export function CommunitiesListPage() {
                       size="sm"
                       variant="secondary"
                       disabled={join.isPending}
-                      onClick={() => join.mutate(row)}
+                      onClick={() => {
+                        if (row.isMember) {
+                          join.reset();
+                          setLeaving(row);
+                        } else {
+                          join.mutate(row);
+                        }
+                      }}
                     >
                       {row.isMember ? 'Leave' : 'Join'}
                     </Button>
@@ -298,6 +315,23 @@ export function CommunitiesListPage() {
           );
         })}
       </ul>
+      {leaving && (
+        <ConfirmDialog
+          title="Leave community?"
+          itemName={leaving.name}
+          description="You will no longer be a member of this community or receive its member feed updates."
+          action="Leave community"
+          pending={join.isPending}
+          error={join.error?.message}
+          onClose={() => {
+            if (!join.isPending) {
+              join.reset();
+              setLeaving(null);
+            }
+          }}
+          onConfirm={() => join.mutate(leaving)}
+        />
+      )}
     </div>
   );
 }
@@ -398,7 +432,9 @@ function Members({
   own: boolean;
   close: () => void;
 }) {
+  const cache = useQueryClient();
   const [query, setQuery] = useState('');
+  const [removingMember, setRemovingMember] = useState<Member | null>(null);
   const people = usePeopleSearch(query);
   const members = useQuery({
     queryKey: ['community-members', community.id],
@@ -411,9 +447,13 @@ function Members({
         method: 'PUT',
         body: JSON.stringify({ role }),
       }),
-    onSuccess: () => {
+    onSuccess: (_, { role }) => {
+      setRemovingMember(null);
       void members.refetch();
+      void cache.invalidateQueries({ queryKey: ['feed-communities'] });
+      if (role === 'remove') toast.success('Member removed from community.');
     },
+    onError: (err: Error) => toast.error(err.message),
   });
   return (
     <Card className="space-y-3 p-4">
@@ -482,8 +522,8 @@ function Members({
                   size="sm"
                   disabled={act.isPending}
                   onClick={() => {
-                    if (window.confirm('Remove this member?'))
-                      act.mutate({ id: row.user_id, role: 'remove' });
+                    act.reset();
+                    setRemovingMember(row);
                   }}
                 >
                   Remove
@@ -493,6 +533,23 @@ function Members({
           </li>
         ))}
       </ul>
+      {removingMember && (
+        <ConfirmDialog
+          title="Remove community member?"
+          itemName={removingMember.display_name || removingMember.username || 'Member'}
+          description="They will lose membership access to this community."
+          action="Remove member"
+          pending={act.isPending}
+          error={act.error?.message}
+          onClose={() => {
+            if (!act.isPending) {
+              act.reset();
+              setRemovingMember(null);
+            }
+          }}
+          onConfirm={() => act.mutate({ id: removingMember.user_id, role: 'remove' })}
+        />
+      )}
     </Card>
   );
 }

@@ -257,6 +257,8 @@ export function DashboardPage() {
                     className="h-full w-full object-cover"
                     alt=""
                     src={recent.data.thumbnail}
+                    loading="lazy"
+                    decoding="async"
                   />
                 ) : (
                   <div className="grid h-full w-full place-items-center text-text-muted">
@@ -404,6 +406,8 @@ export function DashboardPage() {
                             src={path.cover_url}
                             alt=""
                             className="h-full w-full object-cover"
+                            loading="lazy"
+                            decoding="async"
                           />
                         ) : (
                           <div className="grid h-full w-full place-items-center text-text-muted">

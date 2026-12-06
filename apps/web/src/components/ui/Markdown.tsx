@@ -5,7 +5,10 @@ import { createLowlight, common } from 'lowlight';
 import { cn } from '@/lib/utils.ts';
 import './markdown.css';
 
-const highlighter = createLowlight(common);
+let highlighterInstance: ReturnType<typeof createLowlight> | null = null;
+function getHighlighter() {
+  return (highlighterInstance ??= createLowlight(common));
+}
 
 function CodeBlock({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState('');
@@ -15,8 +18,9 @@ function CodeBlock({ children }: { children: ReactNode }) {
 
   const code = String(children.props.children ?? '').replace(/\n$/, '');
   const language = children.props.className?.match(/^language-([\w+-]+)$/)?.[1] ?? '';
+  const highlighter = language && code.length <= 20_000 ? getHighlighter() : null;
   const highlighted =
-    language && code.length <= 20_000 && highlighter.registered(language)
+    highlighter && highlighter.registered(language)
       ? highlighter.highlight(language, code).children
       : null;
 

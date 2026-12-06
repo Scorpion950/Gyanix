@@ -191,7 +191,7 @@ codingRouter.patch(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { user } = req as AuthenticatedRequest;
-      const snippetId = String(req.params['id']);
+      const snippetId = recordId.parse(req.params['id']);
       const input = UpdateSnippetSchema.parse(req.body);
       const updated = await codingService.updateSnippet(user.id, snippetId, input);
       res.json({ success: true, data: updated });
@@ -207,7 +207,7 @@ codingRouter.delete(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { user } = req as AuthenticatedRequest;
-      const snippetId = String(req.params['id']);
+      const snippetId = recordId.parse(req.params['id']);
       await codingService.deleteSnippet(user.id, snippetId);
       res.json({ success: true, data: { deleted: true } });
     } catch (err) {

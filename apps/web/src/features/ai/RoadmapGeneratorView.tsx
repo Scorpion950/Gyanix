@@ -15,6 +15,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Markdown } from '@/components/ui/Markdown.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import { formatDuration } from '@/lib/utils.ts';
+import { toast } from 'sonner';
 
 type Stage = {
   stageNumber: number;
@@ -87,6 +88,10 @@ export function RoadmapGeneratorView() {
       );
       void cache.invalidateQueries({ queryKey: ['overview-roadmaps'] });
       setToDelete(null);
+      toast.success('Roadmap deleted.');
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Unable to delete roadmap.');
     },
     onSettled: () => {
       deleting.current = false;
