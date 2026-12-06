@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createUserClient } from '../config/supabase.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { asyncRoute } from '../middleware/asyncRoute.js';
+import { createError } from '../middleware/errorHandler.js';
 import { assertDb, recordId, visibleRecord } from '../services/database.js';
 import { roomService, roomVideo } from '../services/roomService.js';
 
@@ -56,6 +57,13 @@ roomsRouter.post(
       member_control: input.memberControl,
       scheduled: input.scheduled ?? null,
     });
+    if (error?.code === '23514' && error.message === 'Too many active rooms') {
+      throw createError(
+        'You have 12 open study rooms. Close one before creating another.',
+        409,
+        'ROOM_LIMIT',
+      );
+    }
     res.status(201).json({ success: true, data: { id: visibleRecord(data, error, 'Study room') } });
   }),
 );

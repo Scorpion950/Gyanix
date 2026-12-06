@@ -263,6 +263,11 @@ function LecturePage({ itemId }: { itemId: string }) {
                   positionRef.current = startAt;
                   setCurrent(startAt);
                 }}
+                onUnavailable={(instance) => {
+                  if (player.current !== instance) return;
+                  player.current = null;
+                  playing.current = false;
+                }}
                 onState={(state, instance) => {
                   positionRef.current = Math.floor(instance.getCurrentTime() || 0);
                   playing.current = state === 1;

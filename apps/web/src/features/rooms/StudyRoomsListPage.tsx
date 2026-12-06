@@ -1,6 +1,6 @@
 import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Calendar, Plus, Users } from 'lucide-react';
 import { apiRequest } from '@/lib/api.ts';
@@ -25,17 +25,19 @@ type Room = {
 export function StudyRoomsListPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const cache = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
   const [visibility, setVisibility] = useState('public');
   const [code, setCode] = useState('');
   const [pin, setPin] = useState('');
   const rooms = useQuery({
-    queryKey: ['study-rooms'],
+    queryKey: roomListKey,
     queryFn: ({ signal }) => apiRequest<Room[]>('/rooms', { signal }),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     refetchInterval: pollWithBackoff(20_000),
     retry: false,
   });
-  const enter = ({ id }: { id: string }) => navigate(`/rooms/${id}`);
   const join = useMutation({
     mutationFn: (id?: string) =>
       apiRequest<{ id: string }>(id ? `/rooms/${id}/join` : '/rooms/join-by-code', {
@@ -44,27 +46,56 @@ export function StudyRoomsListPage() {
           id ? { accessCode: pin || null } : { code: code.trim(), pin: pin || null },
         ),
       }),
-    onSuccess: enter,
+    onSuccess: async ({ id }) => {
+      await cache.cancelQueries({ queryKey: roomListKey });
+      cache.setQueryData<Room[]>(roomListKey, (current) =>
+        current?.map((room) => (room.id === id ? { ...room, joined: true, invited: false } : room)),
+      );
+      void cache.invalidateQueries({ queryKey: roomListKey, refetchType: 'none' });
+      navigate(`/rooms/${id}`);
+    },
   });
   const create = useMutation({
-    mutationFn: (form: FormData) => {
+    mutationFn: async (form: FormData) => {
       const at = String(form.get('scheduled') || '');
-      return apiRequest<{ id: string }>('/rooms', {
+      const input = {
+        name: String(form.get('name') ?? '').trim(),
+        topic: String(form.get('topic') ?? '').trim(),
+        description: String(form.get('description') ?? '').trim(),
+        visibility: String(form.get('visibility') ?? 'public'),
+        pin: form.get('pin'),
+        currentVideoUrl: String(form.get('video') ?? '').trim(),
+        maxParticipants: Number(form.get('capacity')),
+        memberControl: form.has('allowControls'),
+        scheduled: at ? new Date(at).toISOString() : null,
+      };
+      const { id } = await apiRequest<{ id: string }>('/rooms', {
         method: 'POST',
-        body: JSON.stringify({
-          name: form.get('name'),
-          topic: form.get('topic'),
-          description: form.get('description'),
-          visibility,
-          pin: form.get('pin'),
-          currentVideoUrl: form.get('video'),
-          maxParticipants: Number(form.get('capacity')),
-          memberControl: form.has('allowControls'),
-          scheduled: at ? new Date(at).toISOString() : null,
-        }),
+        body: JSON.stringify(input),
       });
+      return {
+        id,
+        name: input.name,
+        topic: input.topic,
+        description: input.description,
+        visibility: input.visibility,
+        participant_count: 1,
+        max_participants: input.maxParticipants,
+        host_name: null,
+        invited: false,
+        joined: true,
+        scheduled_at: input.scheduled,
+      } satisfies Room;
     },
-    onSuccess: enter,
+    onSuccess: async (created) => {
+      await cache.cancelQueries({ queryKey: roomListKey });
+      cache.setQueryData<Room[]>(roomListKey, (current = []) => [
+        created,
+        ...current.filter((room) => room.id !== created.id),
+      ]);
+      void cache.invalidateQueries({ queryKey: roomListKey, refetchType: 'none' });
+      navigate(`/rooms/${created.id}`);
+    },
   });
   const invitation = searchParams.get('invite');
   const ordered = [...(rooms.data ?? [])].sort(
@@ -111,6 +142,7 @@ export function StudyRoomsListPage() {
               Visibility
               <select
                 className="workspace-select"
+                name="visibility"
                 value={visibility}
                 onChange={(event) => setVisibility(event.target.value)}
               >
@@ -152,7 +184,7 @@ export function StudyRoomsListPage() {
               </p>
             )}
             <Button type="submit" className="justify-self-start" isLoading={create.isPending}>
-              Create study room
+              {create.isPending ? 'Creating study room…' : 'Create study room'}
             </Button>
           </form>
         </Card>
@@ -200,9 +232,12 @@ export function StudyRoomsListPage() {
       </Card>
       {rooms.isPending && <p role="status">Loading rooms…</p>}
       {rooms.error && (
-        <p role="alert" className="text-danger">
-          {rooms.error.message}
-        </p>
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
+          <span>{rooms.error.message}</span>
+          <Button variant="secondary" size="sm" onClick={() => void rooms.refetch()}>
+            Retry room list
+          </Button>
+        </div>
       )}
       {rooms.isSuccess && !ordered.length && (
         <Card className="p-5 text-text-muted">There are no study rooms available to you yet.</Card>
@@ -260,3 +295,5 @@ export function StudyRoomsListPage() {
     </div>
   );
 }
+
+const roomListKey = ['study-rooms'] as const;

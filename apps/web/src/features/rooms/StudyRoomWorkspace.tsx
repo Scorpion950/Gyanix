@@ -4,16 +4,22 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Clipboard, Pause, Play, Plus, Send, Users } from 'lucide-react';
 import { getYouTubeVideoId } from '@gyanix/shared';
-import { apiRequest } from '@/lib/api.ts';
+import { ApiError, apiRequest } from '@/lib/api.ts';
 import { supabase } from '@/lib/supabase.ts';
 import { formatTimestamp } from '@/lib/utils.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { YouTubePlayer, type YouTubePlayerHandle } from '@/components/video/YouTubePlayer.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import type { Person } from '@/features/profile/usePeopleSearch.ts';
-import { roomPosition, type PlaybackState } from './playback.ts';
+import {
+  roomPosition,
+  shouldSharePlayerStart,
+  syncRoomPlayer,
+  type PlaybackState,
+} from './playback.ts';
 
 type Point = [number, number];
 type Stroke = { points: Point[] };
@@ -57,14 +63,20 @@ function RoomPage({ id }: { id: string }) {
   const [duration, setDuration] = useState(0);
   const [seek, setSeek] = useState<string | null>(null);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const player = useRef<YouTubePlayerHandle | null>(null);
+  const savingPlayback = useRef(false);
   const roomRef = useRef<Room>();
   const key = ['study-room', id];
   const chatKey = ['room-chat', id];
   const endpoint = `/rooms/${id}`;
   const query = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => apiRequest<Room>(endpoint, { signal }),
+    queryFn: async ({ signal }) => {
+      const fetched = await apiRequest<Room>(endpoint, { signal });
+      const cached = cache.getQueryData<Room>(key);
+      return cached && cached.playback_version > fetched.playback_version ? cached : fetched;
+    },
     refetchInterval: pollWithBackoff(5000),
     retry: false,
   });
@@ -85,14 +97,13 @@ function RoomPage({ id }: { id: string }) {
     queryFn: ({ signal }) => apiRequest<Person[]>('/users/friends', { signal }),
   });
   const activeVideo = room?.current_video_url ? getYouTubeVideoId(room.current_video_url) : null;
+  const accessLost =
+    query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
+  const roomAvailable = room && !accessLost;
 
   function reconcile(state: Room, instance: YouTubePlayerHandle, force = false) {
-    const expected = roomPosition(state, Date.now(), instance.getDuration());
-    if (force || Math.abs(instance.getCurrentTime() - expected) > 2.5)
-      instance.seekTo(expected, true);
-    const status = instance.getPlayerState();
-    if (state.is_video_playing && status !== 1 && status !== 3) instance.playVideo();
-    if (!state.is_video_playing && (status === 1 || status === 3)) instance.pauseVideo();
+    const video = state.current_video_url && getYouTubeVideoId(state.current_video_url);
+    if (video && !savingPlayback.current) syncRoomPlayer(state, instance, video, force);
   }
 
   useEffect(() => {
@@ -148,23 +159,19 @@ function RoomPage({ id }: { id: string }) {
     return () => {
       window.clearInterval(clock);
       window.clearInterval(drift);
-      player.current = null;
     };
   }, [tab, activeVideo]);
 
-  useEffect(() => {
-    const current = roomRef.current;
-    if (current && player.current && tab === 'watch') reconcile(current, player.current, true);
-  }, [room?.playback_version, tab]);
-
   const update = useMutation({
-    mutationFn: (input: Update) =>
-      apiRequest<Room>(`${endpoint}/sync`, {
+    mutationFn: async (input: Update) => {
+      await cache.cancelQueries({ queryKey: key });
+      return apiRequest<Room>(`${endpoint}/sync`, {
         method: 'POST',
-        body: JSON.stringify({ ...input, expectedVersion: room?.playback_version }),
-      }),
+        body: JSON.stringify({ ...input, expectedVersion: roomRef.current?.playback_version }),
+      });
+    },
     onSuccess: (updated) => {
-      cache.setQueryData<Room>(key, (previous) =>
+      roomRef.current = cache.setQueryData<Room>(key, (previous) =>
         previous && updated.playback_version >= previous.playback_version
           ? { ...previous, ...updated, participants: previous.participants }
           : previous,
@@ -172,7 +179,23 @@ function RoomPage({ id }: { id: string }) {
       setSeek(null);
     },
     onError: () => void cache.invalidateQueries({ queryKey: key }),
+    onSettled: () => {
+      savingPlayback.current = false;
+    },
   });
+  useEffect(() => {
+    const current = roomRef.current;
+    if (current && player.current && tab === 'watch') reconcile(current, player.current, true);
+  }, [room?.playback_version, tab, update.isPending]);
+  function publishPlayback(input: Update, localControl = false) {
+    if (savingPlayback.current) return;
+    savingPlayback.current = true;
+    if (localControl) {
+      if (input.isPlaying) player.current?.playVideo();
+      else player.current?.pauseVideo();
+    }
+    update.mutate(input);
+  }
   const action = useMutation({
     mutationFn: ({ route, values }: { route: string; values?: unknown }) =>
       apiRequest(`${endpoint}/${route}`, { method: 'POST', body: JSON.stringify(values ?? {}) }),
@@ -192,8 +215,18 @@ function RoomPage({ id }: { id: string }) {
     },
   });
   const elapsed = room ? Math.floor(roomPosition(room, localClock, duration)) : 0;
+  function positionOf(instance: YouTubePlayerHandle | null) {
+    const position = instance?.getCurrentTime();
+    return Math.min(
+      86_400,
+      Math.max(
+        0,
+        Math.floor(typeof position === 'number' && Number.isFinite(position) ? position : elapsed),
+      ),
+    );
+  }
   function setVideo(idToPlay: string, queue: string[]) {
-    update.mutate({
+    publishPlayback({
       currentVideoUrl: `https://youtu.be/${idToPlay}`,
       timestampSeconds: 0,
       isPlaying: false,
@@ -212,7 +245,7 @@ function RoomPage({ id }: { id: string }) {
         setNotice('That lecture is already in the room queue.');
         return;
       }
-      update.mutate({
+      publishPlayback({
         queue: [...room.queue, videoId],
         timestampSeconds: elapsed,
         isPlaying: room.is_video_playing,
@@ -240,26 +273,52 @@ function RoomPage({ id }: { id: string }) {
             </p>
           )}
         </div>
-        {room && (
-          <Button
-            variant="secondary"
-            disabled={action.isPending}
-            onClick={() => action.mutate({ route: 'leave' })}
-          >
-            Leave room
-          </Button>
+        {roomAvailable && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" asChild>
+              <Link to="/rooms">Back to rooms</Link>
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={action.isPending}
+              onClick={() =>
+                host && room.participants.length <= 1
+                  ? setConfirmClose(true)
+                  : action.mutate({ route: 'leave' })
+              }
+            >
+              {host && room.participants.length <= 1 ? 'Close room' : 'Leave room'}
+            </Button>
+          </div>
         )}
       </header>
+      {confirmClose && (
+        <ConfirmDialog
+          title="Close this study room?"
+          description="Closing the room removes it from the study rooms list. Use Back to rooms to keep it open."
+          action="Close room"
+          onClose={() => setConfirmClose(false)}
+          onConfirm={() => action.mutate({ route: 'leave' })}
+          pending={action.isPending}
+          error={action.error?.message}
+        />
+      )}
       {query.isPending && <p role="status">Connecting to the study room…</p>}
       {query.error && (
-        <p role="alert" className="text-danger">
-          {query.error.message}{' '}
-          <Link to="/rooms" className="font-semibold underline">
-            Find or join a room
-          </Link>
-        </p>
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
+          <span>{query.error.message}</span>
+          {accessLost ? (
+            <Link to="/rooms" className="font-semibold underline">
+              Find or join a room
+            </Link>
+          ) : (
+            <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
+              Retry room sync
+            </Button>
+          )}
+        </div>
       )}
-      {room && !query.isError && (
+      {room && roomAvailable && (
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(250px,1fr)]">
           <div className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-center gap-2">
@@ -294,6 +353,24 @@ function RoomPage({ id }: { id: string }) {
             </div>
             {tab === 'watch' ? (
               <>
+                {activeVideo && canControl && (
+                  <Button
+                    type="button"
+                    disabled={update.isPending}
+                    onClick={() =>
+                      publishPlayback(
+                        {
+                          timestampSeconds: positionOf(player.current),
+                          isPlaying: !room.is_video_playing,
+                        },
+                        true,
+                      )
+                    }
+                  >
+                    {room.is_video_playing ? <Pause size={16} /> : <Play size={16} />}
+                    {room.is_video_playing ? 'Pause for all' : 'Play for all'}
+                  </Button>
+                )}
                 {activeVideo ? (
                   <YouTubePlayer
                     key={activeVideo}
@@ -306,17 +383,30 @@ function RoomPage({ id }: { id: string }) {
                       setDuration(Math.floor(instance.getDuration() || 0));
                       reconcile(room, instance, true);
                     }}
+                    onUnavailable={(instance) => {
+                      if (player.current === instance) player.current = null;
+                    }}
                     onAutoplayBlocked={() => setAutoplayBlocked(true)}
                     onState={(state, instance) => {
                       if (state === 1) {
                         setAutoplayBlocked(false);
                         setDuration(Math.floor(instance.getDuration() || 0));
+                        const shared = roomRef.current;
+                        if (
+                          shared &&
+                          shouldSharePlayerStart(shared, canControl, savingPlayback.current)
+                        ) {
+                          publishPlayback({
+                            timestampSeconds: positionOf(instance),
+                            isPlaying: true,
+                          });
+                        }
                       }
                       if (state === 0 && canControl && room.is_video_playing && !update.isPending) {
                         const next = room.queue[0];
                         if (next) setVideo(next, room.queue.slice(1));
                         else
-                          update.mutate({
+                          publishPlayback({
                             isPlaying: false,
                             timestampSeconds: Math.floor(instance.getDuration() || elapsed),
                           });
@@ -348,25 +438,12 @@ function RoomPage({ id }: { id: string }) {
                       onSubmit={(event) => {
                         event.preventDefault();
                         if (!update.isPending)
-                          update.mutate({
+                          publishPlayback({
                             timestampSeconds: Number(seek ?? elapsed),
                             isPlaying: room.is_video_playing,
                           });
                       }}
                     >
-                      <Button
-                        type="button"
-                        disabled={update.isPending}
-                        onClick={() =>
-                          update.mutate({
-                            timestampSeconds: elapsed,
-                            isPlaying: !room.is_video_playing,
-                          })
-                        }
-                      >
-                        {room.is_video_playing ? <Pause size={16} /> : <Play size={16} />}
-                        {room.is_video_playing ? 'Pause for all' : 'Play for all'}
-                      </Button>
                       <label className="grid gap-1">
                         Position (seconds)
                         <Input

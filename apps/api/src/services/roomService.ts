@@ -19,19 +19,18 @@ export const roomService = {
   },
 
   async getRoom(db: Client, id: string) {
-    const { data, error } = await db
-      .from('study_rooms')
-      .select(
-        'id,name,topic,description,visibility,host_id,join_code,max_participants,current_video_url,current_timestamp_seconds,is_video_playing,allow_participant_control,playback_version,playback_updated_at,queue,whiteboard_data',
-      )
-      .eq('id', id)
-      .maybeSingle();
-    const room = visibleRecord(data, error, 'Study room');
-    const participants = await db
-      .from('room_participants')
-      .select('user_id,joined_at')
-      .eq('room_id', id)
-      .order('joined_at');
+    const [details, participants] = await Promise.all([
+      db
+        .from('study_rooms')
+        .select(
+          'id,name,topic,description,visibility,host_id,join_code,max_participants,current_video_url,current_timestamp_seconds,is_video_playing,allow_participant_control,playback_version,playback_updated_at,queue,whiteboard_data',
+        )
+        .eq('id', id)
+        .eq('is_active', true)
+        .maybeSingle(),
+      db.from('room_participants').select('user_id,joined_at').eq('room_id', id).order('joined_at'),
+    ]);
+    const room = visibleRecord(details.data, details.error, 'Study room');
     assertDb(participants.error);
     const people = participants.data ?? [];
     if (!people.some((person) => person.user_id === room.host_id))

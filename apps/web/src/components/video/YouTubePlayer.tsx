@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { ExternalLink, Pause, Play } from 'lucide-react';
+import { Button } from '@/components/ui/Button.tsx';
 
 export interface YouTubePlayerHandle {
   getCurrentTime(): number;
@@ -15,10 +17,6 @@ export interface YouTubePlayerHandle {
 
 type PlayerEvent = { target: YouTubePlayerHandle; data: number };
 type PlayerOptions = {
-  videoId: string;
-  height: string;
-  width: string;
-  playerVars: { origin: string; playsinline: 1; controls: 0 | 1; start: number; rel: 0 };
   events: {
     onReady: (event: PlayerEvent) => void;
     onStateChange: (event: PlayerEvent) => void;
@@ -31,6 +29,21 @@ type YouTubeWindow = Window & {
   onYouTubeIframeAPIReady?: () => void;
 };
 let pending: Promise<NonNullable<YouTubeWindow['YT']>> | null = null;
+const readyTimeout = 12_000;
+
+function playbackError(code: number) {
+  switch (code) {
+    case 100:
+      return 'This video is private or has been removed.';
+    case 101:
+    case 150:
+      return 'The creator allows this video to play only on YouTube.';
+    case 153:
+      return 'YouTube could not identify this embed. Open the lecture in a regular browser or watch it on YouTube.';
+    default:
+      return 'YouTube could not play this video. Try again or watch it on YouTube.';
+  }
+}
 
 function loadYouTube() {
   const win: YouTubeWindow = window;
@@ -73,6 +86,7 @@ type Props = {
   startAt?: number;
   controls?: boolean;
   onReady?: (player: YouTubePlayerHandle) => void;
+  onUnavailable?: (player: YouTubePlayerHandle) => void;
   onState?: (state: number, player: YouTubePlayerHandle) => void;
   onAutoplayBlocked?: () => void;
 };
@@ -83,66 +97,106 @@ export function YouTubePlayer({
   startAt = 0,
   controls = true,
   onReady,
+  onUnavailable,
   onState,
   onAutoplayBlocked,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onReady, onState, onAutoplayBlocked, title, startAt });
-  callbacks.current = { onReady, onState, onAutoplayBlocked, title, startAt };
+  const instance = useRef<YouTubePlayerHandle>();
+  const playbackTimer = useRef<number>();
+  const callbacks = useRef({ onReady, onUnavailable, onState, onAutoplayBlocked, title, startAt });
+  callbacks.current = { onReady, onUnavailable, onState, onAutoplayBlocked, title, startAt };
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [ready, setReady] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [showPlaybackHint, setShowPlaybackHint] = useState(false);
 
   useEffect(() => {
     const node = container.current;
     if (!node) return;
     let player: YouTubePlayerHandle | undefined;
     let mounted = true;
+    let failed = false;
     setError(null);
     setReady(false);
-    const target = document.createElement('div');
-    node.replaceChildren(target);
+    setPlaying(false);
+    setShowPlaybackHint(false);
+    function releasePlayer() {
+      window.clearTimeout(playbackTimer.current);
+      const handle = instance.current;
+      instance.current = undefined;
+      if (handle) callbacks.current.onUnavailable?.(handle);
+    }
+    function fail(message: string) {
+      if (!mounted || failed) return;
+      failed = true;
+      window.clearTimeout(timer);
+      releasePlayer();
+      setReady(false);
+      setPlaying(false);
+      setError(message);
+    }
+    const timer = window.setTimeout(
+      () => fail('The YouTube player did not start. Try again or watch it on YouTube.'),
+      readyTimeout,
+    );
     void loadYouTube()
       .then((api) => {
-        if (!mounted) return;
+        if (!mounted || failed) return;
+        const target = document.createElement('iframe');
+        target.title = callbacks.current.title;
+        target.referrerPolicy = 'strict-origin-when-cross-origin';
+        target.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+        target.allowFullscreen = true;
+        const embed = new URL(`https://www.youtube.com/embed/${encodeURIComponent(videoId)}`);
+        embed.search = new URLSearchParams({
+          enablejsapi: '1',
+          origin: window.location.origin,
+          playsinline: '1',
+          controls: controls ? '1' : '0',
+          start: String(Math.max(0, Math.floor(callbacks.current.startAt))),
+          rel: '0',
+        }).toString();
+        target.src = embed.href;
+        node.replaceChildren(target);
         player = new api.Player(target, {
-          videoId,
-          height: '100%',
-          width: '100%',
-          playerVars: {
-            origin: window.location.origin,
-            playsinline: 1,
-            controls: controls ? 1 : 0,
-            start: Math.floor(callbacks.current.startAt),
-            rel: 0,
-          },
           events: {
-            onReady: ({ target: instance }) => {
-              if (!mounted) return;
-              node.querySelector('iframe')?.setAttribute('title', callbacks.current.title);
+            onReady: ({ target: handle }) => {
+              if (!mounted || failed) return;
+              window.clearTimeout(timer);
+              instance.current = handle;
               setReady(true);
-              callbacks.current.onReady?.(instance);
+              callbacks.current.onReady?.(handle);
             },
-            onStateChange: ({ target: instance, data }) => {
-              if (mounted) callbacks.current.onState?.(data, instance);
+            onStateChange: ({ target: handle, data }) => {
+              if (!mounted || failed) return;
+              if (data === 1) {
+                window.clearTimeout(playbackTimer.current);
+                setPlaying(true);
+                setShowPlaybackHint(false);
+              } else if (data !== 3) {
+                setPlaying(false);
+              }
+              callbacks.current.onState?.(data, handle);
             },
-            onError: () => {
-              if (mounted)
-                setError(
-                  'This video cannot be played here. It may be unavailable or disallow embedding.',
-                );
-            },
+            onError: ({ data }) => fail(playbackError(data)),
             onAutoplayBlocked: () => {
-              if (mounted) callbacks.current.onAutoplayBlocked?.();
+              if (!mounted || failed) return;
+              window.clearTimeout(playbackTimer.current);
+              setShowPlaybackHint(true);
+              callbacks.current.onAutoplayBlocked?.();
             },
           },
         });
       })
       .catch(() => {
-        if (mounted) setError('Could not load the YouTube player.');
+        fail('Could not load the YouTube player. Try again or watch it on YouTube.');
       });
     return () => {
       mounted = false;
+      window.clearTimeout(timer);
+      releasePlayer();
       player?.destroy();
       node.replaceChildren();
     };
@@ -150,8 +204,54 @@ export function YouTubePlayer({
 
   return (
     <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {controls && !error && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!ready}
+            onClick={() => {
+              const player = instance.current;
+              if (!player) return;
+              window.clearTimeout(playbackTimer.current);
+              if (playing) {
+                player.pauseVideo();
+              } else {
+                setShowPlaybackHint(false);
+                playbackTimer.current = window.setTimeout(
+                  () => setShowPlaybackHint(true),
+                  readyTimeout,
+                );
+                player.playVideo();
+              }
+            }}
+          >
+            {playing ? <Pause size={16} /> : <Play size={16} />}
+            {playing ? 'Pause video' : 'Play video'}
+          </Button>
+        )}
+        <Button variant="secondary" asChild>
+          <a
+            href={`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <ExternalLink size={16} /> Open on YouTube
+          </a>
+        </Button>
+      </div>
+      {showPlaybackHint && controls && !error && (
+        <p role="status" className="text-sm text-text-secondary">
+          Playback is taking longer than expected. Use the play button inside the video, open this
+          lecture in Chrome or Edge, or watch it on YouTube.
+        </p>
+      )}
       <div className="relative aspect-video min-h-[200px] overflow-hidden rounded-card bg-[#161411]">
-        <div ref={container} className="absolute inset-0 [&_iframe]:block [&_iframe]:size-full" />
+        <div
+          ref={container}
+          hidden={Boolean(error)}
+          className="absolute inset-0 [&_iframe]:block [&_iframe]:size-full"
+        />
         {!ready && !error && (
           <p
             role="status"
@@ -160,27 +260,18 @@ export function YouTubePlayer({
             Loading video…
           </p>
         )}
+        {error && (
+          <div
+            className="absolute inset-0 grid content-center justify-items-center gap-3 p-4 text-center text-sm text-white"
+            role="alert"
+          >
+            <p className="max-w-sm">{error}</p>
+            <Button type="button" onClick={() => setRetry((attempt) => attempt + 1)}>
+              Try again
+            </Button>
+          </div>
+        )}
       </div>
-      {error && (
-        <div className="flex flex-wrap items-center gap-3 text-sm" role="alert">
-          <p>{error}</p>
-          <button
-            type="button"
-            className="font-semibold text-primary"
-            onClick={() => setRetry(retry + 1)}
-          >
-            Try again
-          </button>
-          <a
-            className="font-semibold text-primary"
-            href={`https://www.youtube.com/watch?v=${videoId}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Open on YouTube
-          </a>
-        </div>
-      )}
     </div>
   );
 }
