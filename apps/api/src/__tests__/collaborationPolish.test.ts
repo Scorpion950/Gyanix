@@ -7,7 +7,7 @@ import {
   UpdateRoomSettingsSchema,
 } from '@gyanix/shared';
 import { createApp } from '../app.js';
-import { databaseError } from '../services/database.js';
+import { databaseError, isSchemaMismatchError } from '../services/database.js';
 
 describe('Collaboration, profile, room permission, and cover upload safeguards', () => {
   let server: Server;
@@ -30,10 +30,17 @@ describe('Collaboration, profile, room permission, and cover upload safeguards',
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  it('maps P0002 database errors to 404 NOT_FOUND', () => {
+  it('maps P0002 database errors to 404 NOT_FOUND and detects schema mismatch codes', () => {
     const err = databaseError({ code: 'P0002', message: 'no_data_found' });
     expect(err.statusCode).toBe(404);
     expect(err.code).toBe('NOT_FOUND');
+
+    expect(isSchemaMismatchError({ code: '42703' })).toBe(true);
+    expect(isSchemaMismatchError({ code: 'PGRST202' })).toBe(true);
+    expect(isSchemaMismatchError({ code: 'PGRST204' })).toBe(true);
+    expect(isSchemaMismatchError({ code: 'PGRST205' })).toBe(true);
+    expect(isSchemaMismatchError({ code: '42501' })).toBe(false);
+    expect(isSchemaMismatchError(null)).toBe(false);
   });
 
   it('rejects follow and unfollow in SocialActionSchema while keeping friendship actions', () => {

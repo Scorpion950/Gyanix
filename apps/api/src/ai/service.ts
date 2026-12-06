@@ -1,13 +1,8 @@
 import { z } from 'zod';
-import { aiRegistry } from './registry.js';
 import { privacyFilter } from './privacyFilter.js';
 import { completeJson } from './assessmentEngine.js';
 import type { createUserClient } from '../config/supabase.js';
-import {
-  normalizeLegacyMarkdown,
-  roadmapLanguages,
-  type GenerateRoadmapInput,
-} from '@gyanix/shared';
+import { roadmapLanguages, type GenerateRoadmapInput } from '@gyanix/shared';
 import { assertDb, visibleRecord } from '../services/database.js';
 import { createError } from '../middleware/errorHandler.js';
 import { youtubeService } from '../services/youtubeService.js';

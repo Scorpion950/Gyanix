@@ -182,9 +182,13 @@ learningPathsRouter.delete(
       .from('path_items')
       .delete()
       .eq('id', recordId.parse(req.params['id']))
-      .select('id')
+      .select('id,path_id')
       .maybeSingle();
-    res.json({ success: true, data: visibleRecord(data, error, 'Lecture') });
+    const removed = visibleRecord(data, error, 'Lecture');
+    if (removed.path_id) {
+      await paths.syncAutoCoverIfAuto(removed.path_id);
+    }
+    res.json({ success: true, data: { id: removed.id } });
   }),
 );
 learningPathsRouter.post(

@@ -78,11 +78,13 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   }
 
   if (!response.ok || !body?.success) {
+    // Vite proxy returns an empty 500 body when the API restarts (ECONNREFUSED).
+    const status = body === null && response.status >= 500 ? 503 : response.status;
     throw new ApiError(
       typeof body?.error === 'string'
         ? body.error
         : body?.error?.message || 'Gyanix could not complete the request. Please try again.',
-      response.status,
+      status,
       typeof body?.error?.code === 'string' ? body.error.code : undefined,
     );
   }

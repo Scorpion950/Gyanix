@@ -5,27 +5,31 @@ import { createError } from '../middleware/errorHandler.js';
 type Client = ReturnType<typeof createUserClient>;
 export type DbError = { code?: string; message?: string };
 
+const SCHEMA_MISMATCH_CODES = new Set([
+  'PGRST200',
+  'PGRST201',
+  'PGRST202',
+  'PGRST203',
+  'PGRST204',
+  'PGRST205',
+  'PGRST106',
+  '3F000',
+  '42P01',
+  '42703',
+  '42883',
+]);
+
+export function isSchemaMismatchError(error: DbError | null | undefined): boolean {
+  return Boolean(error?.code && SCHEMA_MISMATCH_CODES.has(error.code));
+}
+
 export function databaseError(error: DbError) {
   const code =
     typeof error.code === 'string' && /^[A-Z0-9_]{2,32}$/.test(error.code) ? error.code : 'UNKNOWN';
   const failure = (message: string, status: number, appCode: string) =>
     Object.assign(createError(message, status, appCode), { databaseCode: code });
 
-  if (
-    [
-      'PGRST200',
-      'PGRST201',
-      'PGRST202',
-      'PGRST203',
-      'PGRST204',
-      'PGRST205',
-      'PGRST106',
-      '3F000',
-      '42P01',
-      '42703',
-      '42883',
-    ].includes(code)
-  ) {
+  if (SCHEMA_MISMATCH_CODES.has(code)) {
     return failure(
       'The workspace database needs a schema or access update.',
       500,

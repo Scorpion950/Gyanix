@@ -455,25 +455,36 @@ usersRouter.get(
     const { accessToken } = req as AuthenticatedRequest;
     const { data, error } = await createUserClient(accessToken).rpc('recent_friend_learning');
     assertDb(error);
+    const rows = (data ?? []) as Array<{
+      user_id: string;
+      username: string;
+      name: string;
+      avatar_url?: string | null;
+      title: string;
+      completed_at: string;
+    }>;
+    const needsAvatars = rows.filter((r) => r.avatar_url === undefined).map((r) => r.user_id);
+    const avatarMap = new Map<string, string | null>();
+    if (needsAvatars.length) {
+      const { data: profs } = await supabaseAdmin
+        .from('profiles')
+        .select('auth_user_id,avatar_url')
+        .in('auth_user_id', [...new Set(needsAvatars)]);
+      for (const p of profs ?? []) {
+        avatarMap.set(p.auth_user_id as string, (p.avatar_url as string | null) ?? null);
+      }
+    }
     res.json({
       success: true,
-      data: (data ?? []).map(
-        (row: {
-          user_id: string;
-          username: string;
-          name: string;
-          avatar_url?: string | null;
-          title: string;
-          completed_at: string;
-        }) => ({
-          userId: row.user_id,
-          username: row.username,
-          name: row.name,
-          avatarUrl: row.avatar_url ?? null,
-          title: row.title,
-          completedAt: row.completed_at,
-        }),
-      ),
+      data: rows.map((row) => ({
+        userId: row.user_id,
+        username: row.username,
+        name: row.name,
+        avatarUrl:
+          row.avatar_url !== undefined ? (row.avatar_url ?? null) : (avatarMap.get(row.user_id) ?? null),
+        title: row.title,
+        completedAt: row.completed_at,
+      })),
     });
   }),
 );
@@ -531,10 +542,9 @@ usersRouter.put(
       .parse(req.body);
     const { data, error } = await supabaseAdmin
       .from('user_settings')
-      .update(input)
-      .eq('user_id', user.id)
+      .upsert({ user_id: user.id, ...input }, { onConflict: 'user_id' })
       .select(Object.keys(input).join(','))
-      .maybeSingle();
+      .single();
     res.json({ success: true, data: visibleRecord(data, error, 'Privacy preferences') });
   }),
 );

@@ -6,7 +6,7 @@ import { createUserClient } from '../config/supabase.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { asyncRoute } from '../middleware/asyncRoute.js';
 import { createError } from '../middleware/errorHandler.js';
-import { assertDb, recordId, visibleRecord } from '../services/database.js';
+import { assertDb, isSchemaMismatchError, recordId, visibleRecord } from '../services/database.js';
 import { roomService, roomVideo } from '../services/roomService.js';
 
 export const roomsRouter = Router();
@@ -80,7 +80,9 @@ roomsRouter.post(
         clear_pin: false,
         new_capacity: input.maxParticipants,
       });
-      assertDb(lockResult.error);
+      if (lockResult.error && !isSchemaMismatchError(lockResult.error)) {
+        assertDb(lockResult.error);
+      }
     }
     res.status(201).json({ success: true, data: { id: createdId } });
   }),
@@ -98,18 +100,15 @@ roomsRouter.post(
         pin,
       })
       .parse(req.body);
-    const { data, error } = await context(req).db.rpc('join_study_room_with_code', {
-      lookup: input.code,
-      room_code: input.code,
-      pin: input.pin ?? null,
-    });
-    res.json({ success: true, data: { id: visibleRecord(data, error, 'Study room') } });
+    const id = await roomService.joinRoom(context(req).db, input.code, input.code, input.pin ?? null);
+    res.json({ success: true, data: { id } });
   }),
 );
 roomsRouter.get(
   '/:id/preview',
   asyncRoute(async (req, res) => {
-    res.json({ success: true, data: await roomService.previewRoom(context(req).db, roomId(req)) });
+    const { db, userId } = context(req);
+    res.json({ success: true, data: await roomService.previewRoom(db, userId, roomId(req)) });
   }),
 );
 roomsRouter.get(
@@ -125,43 +124,32 @@ roomsRouter.post(
     const { accessCode, roomCode } = z
       .object({ accessCode: pin, roomCode: pin })
       .parse(req.body ?? {});
-    const { data, error } = await context(req).db.rpc('join_study_room_with_code', {
-      lookup: roomId(req),
-      room_code: roomCode ?? null,
-      pin: accessCode ?? null,
-    });
-    res.json({ success: true, data: { id: visibleRecord(data, error, 'Study room') } });
+    const id = await roomService.joinRoom(
+      context(req).db,
+      roomId(req),
+      roomCode ?? null,
+      accessCode ?? null,
+      true,
+    );
+    res.json({ success: true, data: { id } });
   }),
 );
 roomsRouter.patch(
   '/:id/settings',
   asyncRoute(async (req, res) => {
     const input = UpdateRoomSettingsSchema.parse(req.body);
-    const { db } = context(req);
-    const id = roomId(req);
-    const { data, error } = await db.rpc('update_room_settings', {
-      target: id,
-      new_name: input.name,
-      new_topic: input.topic,
-      new_description: input.description,
-      new_visibility: input.visibility,
-      new_control_mode: input.playbackControlMode,
-      new_pin: input.pin ?? null,
-      clear_pin: Boolean(input.clearPin),
-      new_capacity: input.maxParticipants ?? null,
+    const { db, userId } = context(req);
+    res.json({
+      success: true,
+      data: await roomService.updateSettings(db, userId, roomId(req), input),
     });
-    visibleRecord(data, error, 'Study room');
-    res.json({ success: true, data: await roomService.getRoom(db, id) });
   }),
 );
 roomsRouter.delete(
   '/:id/participants/:userId',
   asyncRoute(async (req, res) => {
-    const { error } = await context(req).db.rpc('remove_room_participant', {
-      target: roomId(req),
-      member: recordId.parse(req.params['userId']),
-    });
-    assertDb(error);
+    const { db, userId } = context(req);
+    await roomService.removeParticipant(db, userId, roomId(req), recordId.parse(req.params['userId']));
     res.json({ success: true, data: null });
   }),
 );

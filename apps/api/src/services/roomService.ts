@@ -1,9 +1,14 @@
-import { getYouTubeVideoId } from '@gyanix/shared';
+import { getYouTubeVideoId, type UpdateRoomSettingsInput } from '@gyanix/shared';
 import { createUserClient, supabaseAdmin } from '../config/supabase.js';
-import { assertDb, visibleRecord } from './database.js';
+import { assertDb, isSchemaMismatchError, visibleRecord } from './database.js';
 import { createError } from '../middleware/errorHandler.js';
 
 type Client = ReturnType<typeof createUserClient>;
+
+const BASE_ROOM_FIELDS =
+  'id,name,topic,description,visibility,host_id,join_code,max_participants,current_video_url,current_timestamp_seconds,is_video_playing,allow_participant_control,playback_version,playback_updated_at,queue,whiteboard_data';
+const ROOM_FIELDS_WITH_MODE = `${BASE_ROOM_FIELDS},playback_control_mode`;
+
 export function roomVideo(input: string | null | undefined) {
   if (!input) return null;
   const id = getYouTubeVideoId(input);
@@ -18,26 +23,262 @@ export const roomService = {
     return data ?? [];
   },
 
-  async previewRoom(db: Client, id: string) {
+  async previewRoom(db: Client, userId: string, id: string) {
     const { data, error } = await db.rpc('preview_study_room', { target: id });
-    assertDb(error);
-    const preview = Array.isArray(data) ? (data[0] ?? null) : data;
-    return visibleRecord(preview, null, 'Study room');
+    if (!error) {
+      const preview = Array.isArray(data) ? (data[0] ?? null) : data;
+      return visibleRecord(preview, null, 'Study room');
+    }
+    if (!isSchemaMismatchError(error)) {
+      assertDb(error);
+    }
+
+    // Backward-compatible preview before migration 028 RPC is applied.
+    const { data: room, error: roomError } = await supabaseAdmin
+      .from('study_rooms')
+      .select('id,name,topic,description,visibility,host_id,max_participants,allow_participant_control,is_active')
+      .eq('id', id)
+      .eq('is_active', true)
+      .maybeSingle();
+    const active = visibleRecord(room, roomError, 'Study room');
+
+    const [blocked, hostProfile, participantRows, inviteRow, accessRow, friendRow] =
+      await Promise.all([
+        supabaseAdmin
+          .from('social_relationships')
+          .select('user_id')
+          .or(
+            `and(user_id.eq.${userId},target_user_id.eq.${active.host_id}),and(user_id.eq.${active.host_id},target_user_id.eq.${userId})`,
+          )
+          .eq('status', 'blocked')
+          .limit(1)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('profiles')
+          .select('display_name')
+          .eq('auth_user_id', active.host_id)
+          .maybeSingle(),
+        supabaseAdmin.from('room_participants').select('user_id').eq('room_id', id),
+        supabaseAdmin
+          .from('room_invitations')
+          .select('user_id')
+          .eq('room_id', id)
+          .eq('user_id', userId)
+          .maybeSingle(),
+        supabaseAdmin.from('room_access').select('room_id').eq('room_id', id).maybeSingle(),
+        supabaseAdmin
+          .from('social_relationships')
+          .select('user_id')
+          .eq('user_id', userId)
+          .eq('target_user_id', active.host_id)
+          .eq('status', 'friends')
+          .maybeSingle(),
+      ]);
+    assertDb(blocked.error);
+    if (blocked.data) {
+      throw createError('Study room not found.', 404, 'NOT_FOUND');
+    }
+    assertDb(hostProfile.error);
+    assertDb(participantRows.error);
+    assertDb(inviteRow.error);
+    assertDb(accessRow.error);
+    assertDb(friendRow.error);
+
+    const uniqueMembers = new Set((participantRows.data ?? []).map((p) => p.user_id));
+    uniqueMembers.add(active.host_id);
+    const joined = active.host_id === userId || uniqueMembers.has(userId) && (participantRows.data ?? []).some((p) => p.user_id === userId);
+    const invited = Boolean(inviteRow.data);
+    const isPrivateGate = active.visibility === 'private' && !joined && !invited;
+    const canJoinDirectly =
+      joined ||
+      active.visibility === 'public' ||
+      invited ||
+      (active.visibility === 'friends' && Boolean(friendRow.data));
+
+    return {
+      id: active.id,
+      name: active.name,
+      topic: active.topic,
+      description: active.description,
+      visibility: active.visibility,
+      host_name: hostProfile.data?.display_name ?? null,
+      max_participants: active.max_participants,
+      participant_count: (participantRows.data ?? []).length,
+      joined,
+      invited,
+      requires_code: isPrivateGate,
+      requires_pin: isPrivateGate && Boolean(accessRow.data),
+      can_join_directly: canJoinDirectly,
+      playback_control_mode: active.allow_participant_control ? 'everyone' : 'host_only',
+    };
+  },
+
+  async joinRoom(
+    db: Client,
+    lookup: string,
+    roomCode: string | null,
+    pin: string | null,
+    isUuidLookup = false,
+  ) {
+    const { data, error } = await db.rpc('join_study_room_with_code', {
+      lookup,
+      room_code: roomCode,
+      pin,
+    });
+    if (!error) return visibleRecord(data, null, 'Study room');
+    if (!isSchemaMismatchError(error)) return visibleRecord(data, error, 'Study room');
+
+    // Backward-compatible join via migration 016 join_study_room(lookup, pin).
+    let targetLookup = lookup;
+    if (isUuidLookup && roomCode) {
+      const { data: room, error: roomErr } = await supabaseAdmin
+        .from('study_rooms')
+        .select('id,join_code,visibility')
+        .eq('id', lookup)
+        .eq('is_active', true)
+        .maybeSingle();
+      const active = visibleRecord(room, roomErr, 'Study room');
+      if (active.visibility === 'private') {
+        if (active.join_code?.toLowerCase() !== roomCode.trim().toLowerCase()) {
+          throw createError('Enter the correct room code to join.', 403, 'FORBIDDEN');
+        }
+        targetLookup = active.join_code;
+      }
+    }
+    const legacy = await db.rpc('join_study_room', { lookup: targetLookup, pin: pin ?? '' });
+    return visibleRecord(legacy.data, legacy.error, 'Study room');
+  },
+
+  async updateSettings(db: Client, userId: string, id: string, input: UpdateRoomSettingsInput) {
+    const { data, error } = await db.rpc('update_room_settings', {
+      target: id,
+      new_name: input.name,
+      new_topic: input.topic,
+      new_description: input.description,
+      new_visibility: input.visibility,
+      new_control_mode: input.playbackControlMode,
+      new_pin: input.pin ?? null,
+      clear_pin: Boolean(input.clearPin),
+      new_capacity: input.maxParticipants ?? null,
+    });
+    if (!error) {
+      visibleRecord(data, null, 'Study room');
+      return this.getRoom(db, id);
+    }
+    if (!isSchemaMismatchError(error)) {
+      visibleRecord(data, error, 'Study room');
+    }
+
+    // Backward-compatible settings update before migration 028 is applied.
+    const { data: room, error: roomErr } = await supabaseAdmin
+      .from('study_rooms')
+      .select('id,host_id,is_active,max_participants')
+      .eq('id', id)
+      .eq('is_active', true)
+      .maybeSingle();
+    const existing = visibleRecord(room, roomErr, 'Study room');
+    if (existing.host_id !== userId) {
+      throw createError('Only the host can update room settings.', 403, 'FORBIDDEN');
+    }
+    if (input.playbackControlMode === 'locked') {
+      throw createError(
+        'Locked playback mode requires applying database migration 028. Host-only and Everyone modes are available now.',
+        503,
+        'MIGRATION_REQUIRED',
+      );
+    }
+    if (input.pin?.trim()) {
+      throw createError(
+        'Updating a room PIN in settings requires applying database migration 028.',
+        503,
+        'MIGRATION_REQUIRED',
+      );
+    }
+    const { count, error: countErr } = await supabaseAdmin
+      .from('room_participants')
+      .select('user_id', { count: 'exact', head: true })
+      .eq('room_id', id);
+    assertDb(countErr);
+    const targetCapacity = input.maxParticipants ?? existing.max_participants;
+    if (targetCapacity < Math.max(2, count ?? 0) || targetCapacity > 16) {
+      throw createError('Capacity must fit current participants (between 2 and 16).', 400, 'INVALID_CAPACITY');
+    }
+    const updated = await supabaseAdmin
+      .from('study_rooms')
+      .update({
+        name: input.name.trim(),
+        topic: input.topic.trim(),
+        description: input.description.trim(),
+        visibility: input.visibility,
+        is_private: input.visibility !== 'public',
+        allow_participant_control: input.playbackControlMode === 'everyone',
+        max_participants: targetCapacity,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id);
+    assertDb(updated.error);
+    if (input.visibility !== 'private' || input.clearPin) {
+      const removedPin = await supabaseAdmin.from('room_access').delete().eq('room_id', id);
+      assertDb(removedPin.error);
+    }
+    return this.getRoom(db, id);
+  },
+
+  async removeParticipant(db: Client, userId: string, id: string, memberId: string) {
+    const { error } = await db.rpc('remove_room_participant', { target: id, member: memberId });
+    if (!error) return;
+    if (!isSchemaMismatchError(error)) assertDb(error);
+
+    const { data: room, error: roomErr } = await supabaseAdmin
+      .from('study_rooms')
+      .select('id,host_id,is_active')
+      .eq('id', id)
+      .eq('is_active', true)
+      .maybeSingle();
+    const existing = visibleRecord(room, roomErr, 'Study room');
+    if (existing.host_id !== userId) {
+      throw createError('Only the host can remove participants.', 403, 'FORBIDDEN');
+    }
+    if (memberId === existing.host_id) {
+      throw createError('Cannot remove the room host.', 400, 'INVALID_DATABASE_INPUT');
+    }
+    const [delPart, delInvite] = await Promise.all([
+      supabaseAdmin.from('room_participants').delete().eq('room_id', id).eq('user_id', memberId),
+      supabaseAdmin.from('room_invitations').delete().eq('room_id', id).eq('user_id', memberId),
+    ]);
+    assertDb(delPart.error);
+    assertDb(delInvite.error);
   },
 
   async getRoom(db: Client, id: string) {
-    const [details, participants] = await Promise.all([
+    const fetchRoom = (fields: string) =>
       db
         .from('study_rooms')
-        .select(
-          'id,name,topic,description,visibility,host_id,join_code,max_participants,current_video_url,current_timestamp_seconds,is_video_playing,allow_participant_control,playback_control_mode,playback_version,playback_updated_at,queue,whiteboard_data',
-        )
+        .select(fields)
         .eq('id', id)
         .eq('is_active', true)
-        .maybeSingle(),
+        .maybeSingle();
+
+    const [initialDetails, participants] = await Promise.all([
+      fetchRoom(ROOM_FIELDS_WITH_MODE),
       db.from('room_participants').select('user_id,joined_at').eq('room_id', id).order('joined_at'),
     ]);
-    const room = visibleRecord(details.data, details.error, 'Study room');
+
+    let detailsData = initialDetails.data;
+    let detailsError = initialDetails.error;
+    if (isSchemaMismatchError(detailsError)) {
+      const legacyDetails = await fetchRoom(BASE_ROOM_FIELDS);
+      detailsData = legacyDetails.data;
+      detailsError = legacyDetails.error;
+    }
+
+    const room = visibleRecord(detailsData, detailsError, 'Study room') as unknown as {
+      id: string;
+      host_id: string;
+      allow_participant_control: boolean;
+      playback_control_mode?: string;
+      [key: string]: unknown;
+    };
     assertDb(participants.error);
     const seen = new Set<string>();
     const people: Array<{ user_id: string; joined_at: string | null }> = [];

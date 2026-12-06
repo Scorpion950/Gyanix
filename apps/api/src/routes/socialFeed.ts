@@ -4,7 +4,7 @@ import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { asyncRoute } from '../middleware/asyncRoute.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { createUserClient, supabaseAdmin } from '../config/supabase.js';
-import { assertDb, recordId, visibleRecord } from '../services/database.js';
+import { assertDb, isSchemaMismatchError, recordId, visibleRecord } from '../services/database.js';
 import { createError } from '../middleware/errorHandler.js';
 import {
   communityFeedService as feed,
@@ -298,10 +298,31 @@ socialFeedRouter.delete(
   '/communities/:id',
   write,
   asyncRoute(async (req, res) => {
-    const { db } = context(req);
+    const { db, user } = context(req);
     const id = idFor(req);
     const { error } = await db.rpc('delete_community', { target: id });
-    assertDb(error);
+    if (error) {
+      if (!isSchemaMismatchError(error)) assertDb(error);
+      const { data: comm, error: readErr } = await supabaseAdmin
+        .from('communities')
+        .select('id,creator_id')
+        .eq('id', id)
+        .maybeSingle();
+      const existing = visibleRecord(comm, readErr, 'Community');
+      if (existing.creator_id !== user) {
+        throw createError('Only the community owner can delete this community.', 403, 'FORBIDDEN');
+      }
+      const [delPosts, unlinkProjects, delMembers] = await Promise.all([
+        supabaseAdmin.from('posts').delete().eq('community_id', id),
+        supabaseAdmin.from('projects').update({ community_id: null }).eq('community_id', id),
+        supabaseAdmin.from('community_members').delete().eq('community_id', id),
+      ]);
+      assertDb(delPosts.error);
+      assertDb(unlinkProjects.error);
+      assertDb(delMembers.error);
+      const delComm = await supabaseAdmin.from('communities').delete().eq('id', id);
+      assertDb(delComm.error);
+    }
     res.json({ success: true, data: { id } });
   }),
 );

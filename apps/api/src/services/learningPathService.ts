@@ -1,6 +1,6 @@
 import { createUserClient, supabaseAdmin } from '../config/supabase.js';
 import { youtubeService, type YouTubeVideoMetadata } from './youtubeService.js';
-import { assertDb, visibleRecord, type DbError } from './database.js';
+import { assertDb, isSchemaMismatchError, visibleRecord, type DbError } from './database.js';
 import { createError } from '../middleware/errorHandler.js';
 import type { CreateLearningPathInput, UpdateLearningPathInput } from '@gyanix/shared';
 
@@ -132,19 +132,86 @@ export const learningPathService = {
     };
   },
 
+  async syncAutoCover(pathId: string) {
+    const sync = await supabaseAdmin.rpc('sync_collection_auto_cover', { target_path: pathId });
+    if (!sync.error) return;
+    if (!isSchemaMismatchError(sync.error)) assertDb(sync.error);
+
+    // Fallback before migration 028 trigger/RPC is applied.
+    const { data: items, error: itemsErr } = await supabaseAdmin
+      .from('path_items')
+      .select('folder_id,position,created_at,id,video:videos(thumbnail_url)')
+      .eq('path_id', pathId)
+      .order('position')
+      .order('created_at')
+      .order('id')
+      .limit(200);
+    assertDb(itemsErr);
+    const ordered = [...(items ?? [])].sort((a, b) => Number(a.folder_id !== null) - Number(b.folder_id !== null));
+    const first = ordered[0];
+    const video = first ? (Array.isArray(first.video) ? first.video[0] : first.video) : null;
+    const thumb = video?.thumbnail_url ?? null;
+    const { error: updErr } = await supabaseAdmin
+      .from('learning_paths')
+      .update({ cover_url: thumb })
+      .eq('id', pathId);
+    assertDb(updErr);
+  },
+
+  async syncAutoCoverIfAuto(pathId: string) {
+    const { data, error } = await supabaseAdmin
+      .from('learning_paths')
+      .select('cover_url,cover_source')
+      .eq('id', pathId)
+      .maybeSingle();
+    if (!error && data) {
+      if (data.cover_source === 'auto') await this.syncAutoCover(pathId);
+      return;
+    }
+    if (error && !isSchemaMismatchError(error)) assertDb(error);
+    const legacy = await supabaseAdmin
+      .from('learning_paths')
+      .select('cover_url')
+      .eq('id', pathId)
+      .maybeSingle();
+    assertDb(legacy.error);
+    const url = legacy.data?.cover_url ?? null;
+    if (!url || /ytimg\.com|youtube\.com/i.test(url)) {
+      await this.syncAutoCover(pathId);
+    }
+  },
+
   async updatePath(db: Client, userId: string, pathId: string, input: UpdateLearningPathInput) {
     const fields = toRow(input);
-    const { data, error } = await db
+    let { data, error } = await db
       .from('learning_paths')
       .update(fields)
       .eq('creator_id', userId)
       .eq('id', pathId)
       .select()
       .maybeSingle();
+    if (isSchemaMismatchError(error) && 'cover_source' in fields) {
+      const { cover_source: _ignored, ...legacyFields } = fields;
+      if (Object.keys(legacyFields).length) {
+        ({ data, error } = await db
+          .from('learning_paths')
+          .update(legacyFields)
+          .eq('creator_id', userId)
+          .eq('id', pathId)
+          .select()
+          .maybeSingle());
+      } else {
+        ({ data, error } = await db
+          .from('learning_paths')
+          .select()
+          .eq('creator_id', userId)
+          .eq('id', pathId)
+          .maybeSingle());
+      }
+    }
     const updated = visibleRecord(data, error, 'Learning collection');
     if (fields.cover_source === 'auto') {
-      const sync = await supabaseAdmin.rpc('sync_collection_auto_cover', { target_path: pathId });
-      assertDb(sync.error);
+      await this.syncAutoCover(pathId);
       const refreshed = await db.from('learning_paths').select('*').eq('id', pathId).maybeSingle();
       return visibleRecord(refreshed.data, refreshed.error, 'Learning collection');
     }
@@ -247,7 +314,11 @@ export const learningPathService = {
       video_ids: videos.map((video) => ids.get(video.youtubeVideoId)),
       labels: options.titles ?? [],
     });
-    return visibleRecord(data, error, 'Learning collection');
+    const created = visibleRecord(data, error, 'Learning collection');
+    if (created?.id && !created.cover_url) {
+      await this.syncAutoCoverIfAuto(created.id);
+    }
+    return created;
   },
 
   async getLectureItem(db: Client, id: string, user: string) {
