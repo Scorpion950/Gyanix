@@ -111,19 +111,12 @@
   color: hsl(var(--text-secondary));
 }
 
-.workspace-select,
 .workspace-textarea {
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-control);
   padding: 9px 11px;
   background: hsl(var(--surface));
   color: hsl(var(--text));
-}
-
-.workspace-select {
-  min-height: 40px;
-}
-.workspace-textarea {
   resize: vertical;
   line-height: 1.65;
 }

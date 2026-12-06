@@ -1,6 +1,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import { useThemeStore, type ThemePreference } from '@/stores/themeStore.ts';
+import { ActionMenu, ActionMenuContent, ActionMenuTrigger } from './ActionMenu.tsx';
 
 const preferences = {
   light: { label: 'Light', Icon: Sun },
@@ -13,8 +14,8 @@ export function ThemeToggle() {
   const { label, Icon } = preferences[theme];
 
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
+    <ActionMenu>
+      <ActionMenuTrigger asChild>
         <button
           type="button"
           className="grid size-11 shrink-0 place-items-center rounded-control border border-border bg-surface text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text-default"
@@ -23,35 +24,23 @@ export function ThemeToggle() {
         >
           <Icon size={17} aria-hidden="true" />
         </button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          align="end"
-          sideOffset={8}
-          collisionPadding={12}
-          aria-label="Appearance"
-          className="z-[100] min-w-36 rounded-control border border-border bg-surface p-1.5 text-sm text-text-default shadow-lg"
+      </ActionMenuTrigger>
+      <ActionMenuContent aria-label="Appearance" className="[--action-menu-width:9rem]">
+        <DropdownMenu.RadioGroup
+          value={theme}
+          onValueChange={(value) => setTheme(value as ThemePreference)}
         >
-          <DropdownMenu.RadioGroup
-            value={theme}
-            onValueChange={(value) => setTheme(value as ThemePreference)}
-          >
-            {Object.entries(preferences).map(([value, option]) => (
-              <DropdownMenu.RadioItem
-                key={value}
-                value={value}
-                className="flex min-h-10 cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 outline-none data-[highlighted]:bg-surface-subtle"
-              >
-                <option.Icon size={16} aria-hidden="true" />
-                {option.label}
-                <DropdownMenu.ItemIndicator className="ml-auto text-primary">
-                  <Check size={15} aria-hidden="true" />
-                </DropdownMenu.ItemIndicator>
-              </DropdownMenu.RadioItem>
-            ))}
-          </DropdownMenu.RadioGroup>
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+          {Object.entries(preferences).map(([value, option]) => (
+            <DropdownMenu.RadioItem key={value} value={value} className="dropdown-option">
+              <option.Icon size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span className="dropdown-option-label">{option.label}</span>
+              <DropdownMenu.ItemIndicator className="dropdown-check">
+                <Check size={15} aria-hidden="true" />
+              </DropdownMenu.ItemIndicator>
+            </DropdownMenu.RadioItem>
+          ))}
+        </DropdownMenu.RadioGroup>
+      </ActionMenuContent>
+    </ActionMenu>
   );
 }

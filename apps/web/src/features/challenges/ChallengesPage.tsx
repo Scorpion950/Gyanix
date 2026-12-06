@@ -1,3 +1,4 @@
+import { Select } from '@/components/ui/ValuePicker.tsx';
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -537,18 +538,24 @@ export function ChallengesPage() {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-text-secondary">Category</label>
-                <select
-                  value={formCategory}
-                  onChange={(e) => setFormCategory(e.target.value)}
-                  className="w-full h-10 px-3 rounded-control text-xs border border-border bg-surface text-text focus:outline-none focus:ring-1 focus:ring-primary"
+                <label
+                  htmlFor="challenge-category"
+                  className="text-xs font-semibold text-text-secondary"
                 >
-                  <option value="Algorithms">Algorithms & DSA</option>
-                  <option value="Backend">Backend & Systems</option>
-                  <option value="Frontend">Frontend & UI</option>
-                  <option value="DevOps">Cloud & DevOps</option>
-                  <option value="AI">AI & Machine Learning</option>
-                </select>
+                  Category
+                </label>
+                <Select
+                  value={formCategory}
+                  onValueChange={setFormCategory}
+                  id="challenge-category"
+                  options={[
+                    { value: 'Algorithms', label: 'Algorithms & DSA' },
+                    { value: 'Backend', label: 'Backend & Systems' },
+                    { value: 'Frontend', label: 'Frontend & UI' },
+                    { value: 'DevOps', label: 'Cloud & DevOps' },
+                    { value: 'AI', label: 'AI & Machine Learning' },
+                  ]}
+                />
               </div>
             </div>
 

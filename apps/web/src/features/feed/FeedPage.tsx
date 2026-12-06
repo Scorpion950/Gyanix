@@ -1,3 +1,4 @@
+import { Combobox, Select } from '@/components/ui/ValuePicker.tsx';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -110,30 +111,34 @@ export function FeedPage() {
       <div className="flex flex-wrap gap-2">
         <label className="grid flex-1 gap-1">
           Show
-          <select
-            className="workspace-select"
+          <Select
             value={type}
-            onChange={(event) => setType(event.target.value)}
-          >
-            <option value="all">All posts</option>
-            <option value="doubts">Questions</option>
-            <option value="projects">Projects</option>
-            <option value="milestones">Milestones</option>
-            <option value="resources">Resources</option>
-            <option value="bookmarks">Bookmarks</option>
-          </select>
+            onValueChange={setType}
+            compact
+            className="min-w-36"
+            options={[
+              { value: 'all', label: 'All posts' },
+              { value: 'doubts', label: 'Questions' },
+              { value: 'projects', label: 'Projects' },
+              { value: 'milestones', label: 'Milestones' },
+              { value: 'resources', label: 'Resources' },
+              { value: 'bookmarks', label: 'Bookmarks' },
+            ]}
+          />
         </label>
         <label className="grid flex-1 gap-1">
           Sort
-          <select
-            className="workspace-select"
+          <Select
             value={sort}
-            onChange={(event) => setSort(event.target.value)}
-          >
-            <option value="new">New</option>
-            <option value="popular">Popular</option>
-            <option value="relevant">Relevant to my communities</option>
-          </select>
+            onValueChange={setSort}
+            compact
+            className="min-w-36"
+            options={[
+              { value: 'new', label: 'New' },
+              { value: 'popular', label: 'Popular' },
+              { value: 'relevant', label: 'Relevant to my communities' },
+            ]}
+          />
         </label>
       </div>
       {(posts.error || communities.error) && (
@@ -219,26 +224,32 @@ function PostForm({
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="grid gap-1">
               Post type
-              <select className="workspace-select" name="type">
-                <option value="thought">Discussion</option>
-                <option value="doubt">Question</option>
-                <option value="resource">Resource</option>
-                <option value="milestone">Learning update</option>
-                <option value="project">Project</option>
-              </select>
+              <Select
+                name="type"
+                options={[
+                  { value: 'thought', label: 'Discussion' },
+                  { value: 'doubt', label: 'Question' },
+                  { value: 'resource', label: 'Resource' },
+                  { value: 'milestone', label: 'Learning update' },
+                  { value: 'project', label: 'Project' },
+                ]}
+              />
             </label>
             <label className="grid gap-1">
               Community
-              <select className="workspace-select" name="community" defaultValue={selected ?? ''}>
-                <option value="">General feed</option>
-                {communities
-                  .filter((item) => item.isMember)
-                  .map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-              </select>
+              <Combobox
+                name="community"
+                defaultValue={selected ?? ''}
+                searchLabel="Find a community"
+                emptyMessage="No communities available"
+                noMatchesMessage="No matching communities"
+                options={[
+                  { value: '', label: 'General feed' },
+                  ...communities
+                    .filter((item) => item.isMember)
+                    .map((item) => ({ value: item.id, label: item.name })),
+                ]}
+              />
             </label>
           </div>
         )}

@@ -1,3 +1,4 @@
+import { Combobox } from '@/components/ui/ValuePicker.tsx';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react';
@@ -71,22 +72,21 @@ export function LectureOrdering({
     <div className="space-y-3">
       <label className="grid gap-1">
         Section{' '}
-        <select
-          className="workspace-select"
+        <Combobox
           value={folder ?? ''}
-          onChange={(event) => {
-            setFolder(event.target.value || null);
+          onValueChange={(value) => {
+            setFolder(value || null);
             setPicked(null);
             setDestination('');
           }}
-        >
-          <option value="">Collection root</option>
-          {folders.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.title}
-            </option>
-          ))}
-        </select>
+          searchLabel="Find a section"
+          emptyMessage="No sections available"
+          noMatchesMessage="No matching sections"
+          options={[
+            { value: '', label: 'Collection root' },
+            ...folders.map((option) => ({ value: option.id, label: option.title })),
+          ]}
+        />
       </label>
       <ol className="max-h-64 divide-y divide-border overflow-auto rounded-control border border-border">
         {list.map((item, index) => {
@@ -154,28 +154,23 @@ export function LectureOrdering({
         <div className="grid gap-2">
           <label className="grid gap-1">
             Move selected lecture to
-            <select
-              className="workspace-select"
+            <Combobox
               value={destination}
-              onChange={(event) => setDestination(event.target.value)}
-            >
-              <option value="">Select destination</option>
-              {folder && <option value="folder:">Collection root</option>}
-              {folders
-                .filter((option) => option.id !== folder)
-                .map((option) => (
-                  <option key={option.id} value={`folder:${option.id}`}>
-                    {option.title}
-                  </option>
-                ))}
-              {collections.data?.paths
-                .filter((option) => option.id !== pathId)
-                .map((option) => (
-                  <option value={option.id} key={option.id}>
-                    {option.title}
-                  </option>
-                ))}
-            </select>
+              onValueChange={setDestination}
+              searchLabel="Find a destination"
+              emptyMessage="No destinations available"
+              noMatchesMessage="No matching destinations"
+              options={[
+                { value: '', label: 'Select destination' },
+                ...(folder ? [{ value: 'folder:', label: 'Collection root' }] : []),
+                ...folders
+                  .filter((option) => option.id !== folder)
+                  .map((option) => ({ value: `folder:${option.id}`, label: option.title })),
+                ...(collections.data?.paths
+                  .filter((option) => option.id !== pathId)
+                  .map((option) => ({ value: option.id, label: option.title })) ?? []),
+              ]}
+            />
           </label>
           <Button
             type="button"

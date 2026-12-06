@@ -1,3 +1,4 @@
+import { Combobox, Select } from '@/components/ui/ValuePicker.tsx';
 import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -161,17 +162,17 @@ export function RoadmapGeneratorView() {
               </label>
               <label className="grid gap-1">
                 Experience
-                <select
-                  className="workspace-select"
+                <Select
                   name="level"
                   defaultValue={defaults?.currentSkillLevel ?? 'beginner'}
-                >
-                  <option value="absolute_beginner">New to the subject</option>
-                  <option value="beginner">Beginner</option>
-                  <option value="intermediate">Intermediate</option>
-                  <option value="advanced">Advanced</option>
-                  <option value="expert">Expert</option>
-                </select>
+                  options={[
+                    { value: 'absolute_beginner', label: 'New to the subject' },
+                    { value: 'beginner', label: 'Beginner' },
+                    { value: 'intermediate', label: 'Intermediate' },
+                    { value: 'advanced', label: 'Advanced' },
+                    { value: 'expert', label: 'Expert' },
+                  ]}
+                />
               </label>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1">
@@ -200,32 +201,28 @@ export function RoadmapGeneratorView() {
               <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-2">
                 <label className="grid gap-1">
                   Roadmap language
-                  <select
-                    className="workspace-select"
+                  <Select
                     name="outputLanguage"
                     defaultValue={defaults?.outputLanguage ?? 'en'}
-                  >
-                    {Object.entries(roadmapLanguages).map(([code, label]) => (
-                      <option key={code} value={code}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                    options={Object.entries(roadmapLanguages).map(([code, label]) => ({
+                      value: code,
+                      label: label,
+                    }))}
+                  />
                 </label>
                 <label className="grid gap-1">
                   Lecture language
-                  <select
-                    className="workspace-select"
+                  <Select
                     name="language"
                     defaultValue={defaults?.language ?? ''}
-                  >
-                    <option value="">Any language</option>
-                    {Object.entries(roadmapLanguages).map(([code, label]) => (
-                      <option key={code} value={code}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: '', label: 'Any language' },
+                      ...Object.entries(roadmapLanguages).map(([code, label]) => ({
+                        value: code,
+                        label: label,
+                      })),
+                    ]}
+                  />
                 </label>
               </div>
               {create.error && (
@@ -612,18 +609,19 @@ function Recommendations({
           {!!paths.data?.paths.length && (
             <label className="grid max-w-sm gap-1">
               Add to collection
-              <select
-                className="workspace-select"
+              <Combobox
                 value={target}
-                onChange={(event) => setTarget(event.target.value)}
-              >
-                <option value="">Select a collection</option>
-                {paths.data.paths.map((path) => (
-                  <option value={path.id} key={path.id}>
-                    {path.title}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setTarget}
+                searchLabel="Find a collection"
+                emptyMessage="No collections available"
+                noMatchesMessage="No matching collections"
+                loading={paths.isLoading}
+                loadError={paths.isError}
+                options={[
+                  { value: '', label: 'Select a collection' },
+                  ...paths.data.paths.map((path) => ({ value: path.id, label: path.title })),
+                ]}
+              />
             </label>
           )}
           {paths.isSuccess && !paths.data.paths.length && (

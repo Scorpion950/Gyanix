@@ -1,3 +1,4 @@
+import { Select } from '@/components/ui/ValuePicker.tsx';
 import { profileVisibilityFields } from '@gyanix/shared';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -54,20 +55,20 @@ export function PrivacyPreferences() {
         >
           <label className="grid gap-1">
             Profile visibility
-            <select
-              className="workspace-select"
+            <Select
               value={privacy.profile_visibility}
-              onChange={(event) =>
+              onValueChange={(value) =>
                 setDraft({
                   ...privacy,
-                  profile_visibility: event.target.value as Privacy['profile_visibility'],
+                  profile_visibility: value as Privacy['profile_visibility'],
                 })
               }
-            >
-              <option value="public">Public</option>
-              <option value="friends_only">Friends only</option>
-              <option value="private">Private</option>
-            </select>
+              options={[
+                { value: 'public', label: 'Public' },
+                { value: 'friends_only', label: 'Friends only' },
+                { value: 'private', label: 'Private' },
+              ]}
+            />
           </label>
           {(
             [
@@ -78,17 +79,15 @@ export function PrivacyPreferences() {
           ).map(([field, label]) => (
             <label className="grid gap-1" key={field}>
               {label}
-              <select
-                className="workspace-select"
+              <Select
                 value={privacy[field]}
-                onChange={(event) =>
-                  setDraft({ ...privacy, [field]: event.target.value as Contact })
-                }
-              >
-                <option value="everyone">Everyone</option>
-                <option value="friends">Friends only</option>
-                <option value="nobody">Nobody</option>
-              </select>
+                onValueChange={(value) => setDraft({ ...privacy, [field]: value as Contact })}
+                options={[
+                  { value: 'everyone', label: 'Everyone' },
+                  { value: 'friends', label: 'Friends only' },
+                  { value: 'nobody', label: 'Nobody' },
+                ]}
+              />
             </label>
           ))}
           {(
@@ -112,8 +111,7 @@ export function PrivacyPreferences() {
             {profileVisibilityFields.map(([field, label]) => (
               <label key={field} className="grid gap-1">
                 {label}
-                <select
-                  className="workspace-select"
+                <Select
                   value={
                     privacy.visibility_preferences?.[field] ??
                     (field === 'collections'
@@ -122,20 +120,21 @@ export function PrivacyPreferences() {
                         ? 'friends'
                         : 'private')
                   }
-                  onChange={(event) =>
+                  onValueChange={(value) =>
                     setDraft({
                       ...privacy,
                       visibility_preferences: {
                         ...privacy.visibility_preferences,
-                        [field]: event.target.value as 'public' | 'friends' | 'private',
+                        [field]: value as 'public' | 'friends' | 'private',
                       },
                     })
                   }
-                >
-                  <option value="public">Public</option>
-                  <option value="friends">Friends only</option>
-                  <option value="private">Only me</option>
-                </select>
+                  options={[
+                    { value: 'public', label: 'Public' },
+                    { value: 'friends', label: 'Friends only' },
+                    { value: 'private', label: 'Only me' },
+                  ]}
+                />
               </label>
             ))}
           </fieldset>

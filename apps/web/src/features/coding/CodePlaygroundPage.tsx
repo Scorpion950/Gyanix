@@ -1,3 +1,4 @@
+import { Combobox, Select } from '@/components/ui/ValuePicker.tsx';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -139,18 +140,19 @@ function Playground({ storageKey }: { storageKey: string }) {
           <div className="flex flex-wrap items-end gap-2">
             <label className="grid min-w-32 gap-1">
               Language
-              <select
-                className="workspace-select"
+              <Select
                 value={language}
                 disabled={run.isPending}
-                onChange={(event) => switchLanguage(event.target.value as Language)}
-              >
-                <option value="python">Python</option>
-                <option value="java">Java</option>
-                <option value="cpp">C++</option>
-                <option value="javascript">JavaScript</option>
-                <option value="c">C</option>
-              </select>
+                onValueChange={(value) => switchLanguage(value as Language)}
+                compact
+                options={[
+                  { value: 'python', label: 'Python' },
+                  { value: 'java', label: 'Java' },
+                  { value: 'cpp', label: 'C++' },
+                  { value: 'javascript', label: 'JavaScript' },
+                  { value: 'c', label: 'C' },
+                ]}
+              />
             </label>
             <Button
               type="button"
@@ -232,18 +234,22 @@ function Playground({ storageKey }: { storageKey: string }) {
         >
           <label className="grid min-w-32 flex-1 gap-1">
             Open snippet
-            <select
-              className="workspace-select"
+            <Combobox
               value={snippetId}
-              onChange={(event) => loadSnippet(event.target.value)}
-            >
-              <option value="">New snippet</option>
-              {snippets.data?.map((snippet) => (
-                <option key={snippet.id} value={snippet.id}>
-                  {snippet.title}
-                </option>
-              ))}
-            </select>
+              onValueChange={loadSnippet}
+              searchLabel="Find a snippet"
+              emptyMessage="No snippets available"
+              noMatchesMessage="No matching snippets"
+              loading={snippets.isLoading}
+              loadError={snippets.isError}
+              options={[
+                { value: '', label: 'New snippet' },
+                ...(snippets.data?.map((snippet) => ({
+                  value: snippet.id,
+                  label: snippet.title,
+                })) ?? []),
+              ]}
+            />
           </label>
           <label className="grid min-w-32 flex-1 gap-1">
             Snippet title

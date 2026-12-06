@@ -1,3 +1,4 @@
+import { Combobox, Select } from '@/components/ui/ValuePicker.tsx';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -210,45 +211,44 @@ export function PracticeTrackerPage() {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          <select
-            className="workspace-select"
+          <Combobox
             aria-label="Filter topic"
             value={category}
-            onChange={(event) => setCategory(event.target.value)}
-          >
-            <option value="">All topics</option>
-            {topics.map((topic) => (
-              <option key={topic}>{topic}</option>
-            ))}
-          </select>
-          <select
-            className="workspace-select"
+            onValueChange={setCategory}
+            compact
+            searchLabel="Find a topic"
+            emptyMessage="No topics available"
+            noMatchesMessage="No matching topics"
+            options={[
+              { value: '', label: 'All topics' },
+              ...topics.map((topic) => ({ value: topic, label: topic })),
+            ]}
+          />
+          <Select
             aria-label="Filter difficulty"
             value={difficulty}
-            onChange={(event) => setDifficulty(event.target.value)}
-          >
-            <option value="">All difficulties</option>
-            {[1, 2, 3, 4, 5].map((level) => (
-              <option key={level} value={level}>
-                Difficulty {level}
-              </option>
-            ))}
-          </select>
+            onValueChange={setDifficulty}
+            compact
+            options={[
+              { value: '', label: 'All difficulties' },
+              ...[1, 2, 3, 4, 5].map((level) => ({
+                value: String(level),
+                label: 'Difficulty ' + level,
+              })),
+            ]}
+          />
           {tab === 'records' && (
-            <select
-              className="workspace-select"
+            <Select
               aria-label="Filter status"
               value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-            >
-              <option value="">All statuses</option>
-              {statuses.map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-              <option value="bookmarks">Bookmarked</option>
-            </select>
+              onValueChange={setFilter}
+              compact
+              options={[
+                { value: '', label: 'All statuses' },
+                ...statuses.map(([id, label]) => ({ value: id, label })),
+                { value: 'bookmarks', label: 'Bookmarked' },
+              ]}
+            />
           )}
         </div>
         {tab === 'records' && (
@@ -463,55 +463,41 @@ function PracticeForm({
         )}
         <label className="grid gap-1">
           Topic
-          <select
-            className="workspace-select"
+          <Combobox
             name="category"
             defaultValue={entry === true ? 'Arrays' : normalizeTopic(entry.category)}
-          >
-            {topics.map((topic) => (
-              <option key={topic}>{topic}</option>
-            ))}
-          </select>
+            searchLabel="Find a topic"
+            emptyMessage="No topics available"
+            noMatchesMessage="No matching topics"
+            options={topics.map((topic) => ({ value: topic, label: topic }))}
+          />
         </label>
         <label className="grid gap-1">
           Difficulty
-          <select
-            className="workspace-select"
+          <Select
             name="difficulty"
             defaultValue={entry === true ? 3 : entry.difficulty}
-          >
-            {[1, 2, 3, 4, 5].map((level) => (
-              <option key={level}>{level}</option>
-            ))}
-          </select>
+            options={[1, 2, 3, 4, 5].map((level) => ({
+              value: String(level),
+              label: String(level),
+            }))}
+          />
         </label>
         <label className="grid gap-1">
           Language
-          <select
-            className="workspace-select"
+          <Select
             name="language"
             defaultValue={saved?.language ?? 'python'}
-          >
-            {languages.map(([id, label]) => (
-              <option value={id} key={id}>
-                {label}
-              </option>
-            ))}
-          </select>
+            options={languages.map(([id, label]) => ({ value: id, label }))}
+          />
         </label>
         <label className="grid gap-1">
           Status
-          <select
-            className="workspace-select"
+          <Select
             name="status"
             defaultValue={saved?.status ?? 'unsolved'}
-          >
-            {statuses.map(([id, label]) => (
-              <option value={id} key={id}>
-                {label}
-              </option>
-            ))}
-          </select>
+            options={statuses.map(([id, label]) => ({ value: id, label }))}
+          />
         </label>
         <label className="grid gap-1">
           Revision date

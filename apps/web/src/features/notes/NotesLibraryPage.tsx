@@ -1,3 +1,4 @@
+import { Combobox } from '@/components/ui/ValuePicker.tsx';
 import { Markdown } from '@/components/ui/Markdown.tsx';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -215,19 +216,21 @@ export function NotesLibraryPage() {
               onChange={(e) => setSearch(e.target.value)}
             />
             <div role="group" aria-label="Library controls" className="flex flex-wrap gap-2">
-              <select
-                className="workspace-select min-h-11 flex-[1_1_8rem]"
+              <Combobox
                 aria-label="Filter by subject"
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-              >
-                <option value="">All subjects</option>
-                {subjects.data?.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.title}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setSubject}
+                className="min-h-11 flex-[1_1_8rem]"
+                searchLabel="Find a subject"
+                emptyMessage="No subjects available"
+                noMatchesMessage="No matching subjects"
+                loading={subjects.isLoading}
+                loadError={subjects.isError}
+                options={[
+                  { value: '', label: 'All subjects' },
+                  ...(subjects.data?.map((item) => ({ value: item.id, label: item.title })) ?? []),
+                ]}
+              />
               <Button
                 className="min-h-11"
                 variant="secondary"
@@ -477,51 +480,63 @@ export function NotesLibraryPage() {
                   <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
                     <label className="grid gap-1">
                       Subject
-                      <select
-                        className="workspace-select"
+                      <Combobox
                         value={draft.collectionId ?? ''}
                         disabled={save.isPending}
-                        onChange={(e) => update({ collectionId: e.target.value || null })}
-                      >
-                        <option value="">None</option>
-                        {subjects.data?.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.title}
-                          </option>
-                        ))}
-                      </select>
+                        onValueChange={(value) => update({ collectionId: value || null })}
+                        searchLabel="Find a subject"
+                        emptyMessage="No subjects available"
+                        noMatchesMessage="No matching subjects"
+                        loading={subjects.isLoading}
+                        loadError={subjects.isError}
+                        options={[
+                          { value: '', label: 'No subject' },
+                          ...(subjects.data?.map((item) => ({
+                            value: item.id,
+                            label: item.title,
+                          })) ?? []),
+                        ]}
+                      />
                     </label>
                     <label className="grid gap-1">
                       Learning collection
-                      <select
-                        className="workspace-select"
+                      <Combobox
                         value={draft.pathId ?? ''}
                         disabled={save.isPending || Boolean(current?.path_item_id)}
-                        onChange={(e) => update({ pathId: e.target.value || null })}
-                      >
-                        <option value="">None</option>
-                        {paths.data?.paths.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.title}
-                          </option>
-                        ))}
-                      </select>
+                        onValueChange={(value) => update({ pathId: value || null })}
+                        searchLabel="Find a collection"
+                        emptyMessage="No collections available"
+                        noMatchesMessage="No matching collections"
+                        loading={paths.isLoading}
+                        loadError={paths.isError}
+                        options={[
+                          { value: '', label: 'No collection' },
+                          ...(paths.data?.paths.map((item) => ({
+                            value: item.id,
+                            label: item.title,
+                          })) ?? []),
+                        ]}
+                      />
                     </label>
                     <label className="grid gap-1">
                       Roadmap
-                      <select
-                        className="workspace-select"
+                      <Combobox
                         value={draft.roadmapId ?? ''}
                         disabled={save.isPending}
-                        onChange={(e) => update({ roadmapId: e.target.value || null })}
-                      >
-                        <option value="">None</option>
-                        {roadmaps.data?.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.topic}
-                          </option>
-                        ))}
-                      </select>
+                        onValueChange={(value) => update({ roadmapId: value || null })}
+                        searchLabel="Find a roadmap"
+                        emptyMessage="No roadmaps available"
+                        noMatchesMessage="No matching roadmaps"
+                        loading={roadmaps.isLoading}
+                        loadError={roadmaps.isError}
+                        options={[
+                          { value: '', label: 'No roadmap' },
+                          ...(roadmaps.data?.map((item) => ({
+                            value: item.id,
+                            label: item.topic,
+                          })) ?? []),
+                        ]}
+                      />
                     </label>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">

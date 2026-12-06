@@ -1,3 +1,4 @@
+import { Select } from '@/components/ui/ValuePicker.tsx';
 import { useState, useEffect } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -329,25 +330,14 @@ export function ProblemSolvingWorkspace() {
         </div>
 
         <div className="dsa-actions">
-          {/* Language Selector Dropdown */}
-          <div className="relative">
-            <select
+          <div className="min-w-[7.75rem]">
+            <Select
               aria-label="Programming language"
               value={language}
-              onChange={(e) => handleLanguageChange(e.target.value as PracticeLanguage)}
-              className="workspace-select appearance-none pr-8"
-            >
-              {PRACTICE_LANGUAGES.map((lang) => (
-                <option key={lang.id} value={lang.id} className="bg-surface text-text">
-                  {lang.label}
-                </option>
-              ))}
-            </select>
-            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-text-muted">
-              <svg className="w-3 h-3 fill-current" viewBox="0 0 20 20">
-                <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
-              </svg>
-            </div>
+              onValueChange={(value) => handleLanguageChange(value as PracticeLanguage)}
+              compact
+              options={PRACTICE_LANGUAGES.map((lang) => ({ value: lang.id, label: lang.label }))}
+            />
           </div>
 
           <div className="inline-flex h-10 items-center gap-2 rounded-control border border-border bg-surface px-3 font-mono text-sm">

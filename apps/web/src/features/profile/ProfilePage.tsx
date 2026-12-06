@@ -1,3 +1,4 @@
+import { Select } from '@/components/ui/ValuePicker.tsx';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -453,33 +454,31 @@ function ProfileEditor({
         </label>
         <label className="grid gap-1">
           Profession
-          <select
-            className="workspace-select capitalize"
+          <Select
             name="profession"
             defaultValue={profile.profession ?? ''}
-          >
-            <option value="">Choose a profession</option>
-            {ProfessionSchema.options.map((option) => (
-              <option key={option} value={option}>
-                {caption(option)}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: 'Choose a profession' },
+              ...ProfessionSchema.options.map((option) => ({
+                value: option,
+                label: caption(option),
+              })),
+            ]}
+          />
         </label>
         <label className="grid gap-1">
           Skill level
-          <select
-            className="workspace-select capitalize"
+          <Select
             name="skillLevel"
             defaultValue={profile.skill_level ?? ''}
-          >
-            <option value="">Choose a level</option>
-            {SkillLevelSchema.options.map((option) => (
-              <option key={option} value={option}>
-                {caption(option)}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: 'Choose a level' },
+              ...SkillLevelSchema.options.map((option) => ({
+                value: option,
+                label: caption(option),
+              })),
+            ]}
+          />
         </label>
         <label className="grid gap-1">
           Interests, separated by commas
@@ -511,17 +510,14 @@ function ProfileEditor({
         </label>
         <label className="grid gap-1">
           Preferred learning style
-          <select
+          <Select
             name="learningStyle"
-            className="workspace-select capitalize"
             defaultValue={profile.learning_preferences?.learningStyle ?? 'mixed'}
-          >
-            {['visual', 'reading', 'hands_on', 'mixed'].map((option) => (
-              <option key={option} value={option}>
-                {caption(option)}
-              </option>
-            ))}
-          </select>
+            options={['visual', 'reading', 'hands_on', 'mixed'].map((option) => ({
+              value: option,
+              label: caption(option),
+            }))}
+          />
         </label>
         {error && (
           <p role="alert" className="text-danger sm:col-span-2">

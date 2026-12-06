@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect } from 'react';
+import { useEffect } from 'react';
+import { Item as ActionMenuItem } from '@radix-ui/react-dropdown-menu';
 import {
   Search,
   Plus,
@@ -23,14 +24,13 @@ import { ThemeToggle } from '@/components/ui/ThemeToggle.tsx';
 import { NotificationBell } from './NotificationBell.tsx';
 import { cn } from '@/lib/utils.ts';
 import { BrandLogo } from '@/components/ui/BrandLogo.tsx';
+import { ActionMenu, ActionMenuContent, ActionMenuTrigger } from '@/components/ui/ActionMenu.tsx';
 import { useNavigate } from 'react-router-dom';
 
 export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
   const session = useAuthStore((state) => state.session);
   const { setMobileMenuOpen, mobileMenuOpen } = useUIStore();
   const navigate = useNavigate();
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const quickAddRef = useRef<HTMLDivElement>(null);
 
   async function handleSignOut() {
     try {
@@ -61,19 +61,6 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
   const pMinutes = Math.floor(timeLeft / 60);
   const pSeconds = timeLeft % 60;
   const timeFormatted = `${pMinutes.toString().padStart(2, '0')}:${pSeconds.toString().padStart(2, '0')}`;
-
-  // Close quick add menu when clicking outside
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (quickAddRef.current && !quickAddRef.current.contains(event.target as Node)) {
-        setQuickAddOpen(false);
-      }
-    }
-    if (quickAddOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [quickAddOpen]);
 
   const quickActions = [
     { label: 'New Note', icon: FileText, to: '/notes', desc: 'Capture code snippets or thoughts' },
@@ -217,54 +204,34 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
         </button>
 
         {/* Quick add dropdown */}
-        <div className="workspace-quick-add relative" ref={quickAddRef}>
-          <button
-            onClick={() => setQuickAddOpen((prev) => !prev)}
-            className={cn(
-              'flex items-center justify-center w-11 h-11 rounded-control',
-              'text-text-secondary hover:text-text-default hover:bg-surface-subtle',
-              'transition-colors duration-micro focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-              quickAddOpen && 'bg-surface-subtle text-text-default',
-            )}
-            aria-label="Quick create"
-            title="Create new..."
-          >
-            <Plus size={18} strokeWidth={1.5} />
-          </button>
-
-          {quickAddOpen && (
-            <div className="absolute right-0 mt-2 w-[min(18rem,calc(100vw-1.25rem))] p-2 rounded-card border border-border bg-surface shadow-popover z-50">
-              <div className="px-2 py-1.5 border-b border-border mb-1">
-                <p className="text-2xs font-semibold uppercase tracking-wider text-text-muted">
-                  Create New
-                </p>
-              </div>
-              <div className="space-y-0.5">
-                {quickActions.map((action) => {
-                  const Icon = action.icon;
-                  return (
-                    <button
-                      key={action.to}
-                      onClick={() => {
-                        setQuickAddOpen(false);
-                        navigate(action.to);
-                      }}
-                      className="w-full min-h-11 flex items-start gap-2.5 px-2.5 py-2 rounded-control text-left hover:bg-surface-subtle transition-colors group"
-                    >
-                      <Icon size={16} className="text-primary mt-0.5 flex-shrink-0" />
-                      <div>
-                        <p className="text-xs font-medium text-text-default group-hover:text-primary transition-colors">
-                          {action.label}
-                        </p>
-                        <p className="text-2xs text-text-muted line-clamp-1">{action.desc}</p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
+        <ActionMenu>
+          <ActionMenuTrigger asChild>
+            <button
+              type="button"
+              className="workspace-quick-add flex size-11 items-center justify-center rounded-control text-text-secondary transition-colors duration-micro hover:bg-surface-subtle hover:text-text-default data-[state=open]:bg-surface-subtle"
+              aria-label="Quick create"
+              title="Create new..."
+            >
+              <Plus size={18} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </ActionMenuTrigger>
+          <ActionMenuContent aria-label="Quick create" className="[--action-menu-width:18rem]">
+            {quickActions.map(({ to, label, icon: Icon, desc }) => (
+              <ActionMenuItem
+                key={to}
+                className="dropdown-option"
+                textValue={label}
+                onSelect={() => navigate(to)}
+              >
+                <Icon size={16} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+                <div className="dropdown-option-label">
+                  <p className="font-medium">{label}</p>
+                  <p className="text-2xs text-text-muted">{desc}</p>
+                </div>
+              </ActionMenuItem>
+            ))}
+          </ActionMenuContent>
+        </ActionMenu>
 
         {/* Notifications */}
         <NotificationBell />

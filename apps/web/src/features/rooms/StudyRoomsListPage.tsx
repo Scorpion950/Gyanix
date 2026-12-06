@@ -1,3 +1,4 @@
+import { Select } from '@/components/ui/ValuePicker.tsx';
 import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -140,16 +141,16 @@ export function StudyRoomsListPage() {
             </label>
             <label className="grid gap-1">
               Visibility
-              <select
-                className="workspace-select"
+              <Select
                 name="visibility"
                 value={visibility}
-                onChange={(event) => setVisibility(event.target.value)}
-              >
-                <option value="public">Public</option>
-                <option value="friends">Friends only</option>
-                <option value="private">Private</option>
-              </select>
+                onValueChange={setVisibility}
+                options={[
+                  { value: 'public', label: 'Public' },
+                  { value: 'friends', label: 'Friends only' },
+                  { value: 'private', label: 'Private' },
+                ]}
+              />
             </label>
             <label className="grid gap-1">
               Capacity

@@ -1,3 +1,4 @@
+import { Combobox, Select } from '@/components/ui/ValuePicker.tsx';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -127,13 +128,11 @@ function ProjectForm({
         </label>
         <label className="grid gap-1">
           Stage
-          <select className="workspace-select" name="status" defaultValue={row?.status ?? 'idea'}>
-            {Object.entries(labels).map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <Select
+            name="status"
+            defaultValue={row?.status ?? 'idea'}
+            options={Object.entries(labels).map(([id, label]) => ({ value: id, label }))}
+          />
         </label>
         <label className="grid gap-1 sm:col-span-2">
           Description
@@ -160,20 +159,21 @@ function ProjectForm({
         </label>
         <label className="grid gap-1">
           Community
-          <select
-            className="workspace-select"
+          <Combobox
             name="community"
             defaultValue={row?.community_id ?? ''}
-          >
-            <option value="">None</option>
-            {communities.data
-              ?.filter((item) => item.isMember)
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-          </select>
+            searchLabel="Find a community"
+            emptyMessage="No communities available"
+            noMatchesMessage="No matching communities"
+            loading={communities.isLoading}
+            loadError={communities.isError}
+            options={[
+              { value: '', label: 'None' },
+              ...(communities.data
+                ?.filter((item) => item.isMember)
+                .map((item) => ({ value: item.id, label: item.name })) ?? []),
+            ]}
+          />
         </label>
         <label className="grid gap-1 sm:col-span-2">
           Progress update

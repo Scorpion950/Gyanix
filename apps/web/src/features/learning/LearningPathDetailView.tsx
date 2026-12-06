@@ -1,3 +1,4 @@
+import { Combobox, Select } from '@/components/ui/ValuePicker.tsx';
 import { apiRequest } from '@/lib/api.ts';
 import { CollectionImporter } from './CollectionImporter.tsx';
 import { LectureOrdering } from './LectureOrdering.tsx';
@@ -833,21 +834,24 @@ export function LearningPathDetailView() {
 
             {folders.length > 0 && (
               <div>
-                <label className="block font-medium text-text-secondary mb-1">
+                <label
+                  htmlFor="lecture-folder"
+                  className="block font-medium text-text-secondary mb-1"
+                >
                   Folder (Optional)
                 </label>
-                <select
+                <Combobox
                   value={lectureFolderId}
-                  onChange={(e) => setLectureFolderId(e.target.value)}
-                  className="w-full h-9 px-3 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none"
-                >
-                  <option value="">No folder (Root course level)</option>
-                  {folders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.title}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={setLectureFolderId}
+                  id="lecture-folder"
+                  searchLabel="Find a folder"
+                  emptyMessage="No folders available"
+                  noMatchesMessage="No matching folders"
+                  options={[
+                    { value: '', label: 'No folder (Root course level)' },
+                    ...folders.map((f) => ({ value: f.id, label: f.title })),
+                  ]}
+                />
               </div>
             )}
           </div>
@@ -979,16 +983,22 @@ export function LearningPathDetailView() {
             </div>
 
             <div>
-              <label className="block font-medium text-text-secondary mb-1">Visibility</label>
-              <select
-                value={editVisibility}
-                onChange={(e) => setEditVisibility(e.target.value as any)}
-                className="w-full h-9 px-3 rounded-control border border-border bg-background text-text-default focus:ring-2 focus:ring-primary focus:outline-none"
+              <label
+                htmlFor="collection-visibility"
+                className="block font-medium text-text-secondary mb-1"
               >
-                <option value="private">Private (Only you can view)</option>
-                <option value="public">Public (Discoverable by community)</option>
-                <option value="friends">Friends Only</option>
-              </select>
+                Visibility
+              </label>
+              <Select
+                value={editVisibility}
+                onValueChange={(value) => setEditVisibility(value as any)}
+                id="collection-visibility"
+                options={[
+                  { value: 'private', label: 'Private (Only you can view)' },
+                  { value: 'public', label: 'Public (Discoverable by community)' },
+                  { value: 'friends', label: 'Friends Only' },
+                ]}
+              />
             </div>
           </div>
 

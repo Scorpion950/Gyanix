@@ -1,3 +1,4 @@
+import { Combobox } from '@/components/ui/ValuePicker.tsx';
 import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -583,18 +584,22 @@ function RoomPage({ id }: { id: string }) {
                 >
                   <label className="grid min-w-0 flex-1 gap-1">
                     Invite a friend
-                    <select
-                      className="workspace-select"
+                    <Combobox
                       value={invite}
-                      onChange={(event) => setInvite(event.target.value)}
-                    >
-                      <option value="">Choose a friend</option>
-                      {friends.data?.map((person) => (
-                        <option key={person.auth_user_id} value={person.auth_user_id}>
-                          {person.display_name}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={setInvite}
+                      searchLabel="Find a friend"
+                      emptyMessage="No friends available"
+                      noMatchesMessage="No matching friends"
+                      loading={friends.isLoading}
+                      loadError={friends.isError}
+                      options={[
+                        { value: '', label: 'Choose a friend' },
+                        ...(friends.data?.map((person) => ({
+                          value: person.auth_user_id,
+                          label: person.display_name,
+                        })) ?? []),
+                      ]}
+                    />
                   </label>
                   <Button type="submit" size="sm" disabled={!invite || action.isPending}>
                     Invite

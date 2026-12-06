@@ -1,3 +1,4 @@
+import { Select } from '@/components/ui/ValuePicker.tsx';
 import { Markdown } from '@/components/ui/Markdown.tsx';
 import { normalizeLegacyMarkdown } from '@gyanix/shared';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -117,29 +118,21 @@ function AssessmentLibrary() {
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1">
                 Difficulty
-                <select className="workspace-select" name="difficulty" defaultValue="3">
-                  {['Foundations', 'Elementary', 'Intermediate', 'Advanced', 'Expert'].map(
-                    (label, index) => (
-                      <option value={index + 1} key={label}>
-                        {label}
-                      </option>
-                    ),
+                <Select
+                  name="difficulty"
+                  defaultValue="3"
+                  options={['Foundations', 'Elementary', 'Intermediate', 'Advanced', 'Expert'].map(
+                    (label, index) => ({ value: String(index + 1), label: label }),
                   )}
-                </select>
+                />
               </label>
               <label className="grid gap-1">
                 Format
-                <select
-                  className="workspace-select"
+                <Select
                   value={format}
-                  onChange={(e) => setFormat(e.target.value as AssessmentRequest['questionType'])}
-                >
-                  {formats.map(({ id, label }) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(value) => setFormat(value as AssessmentRequest['questionType'])}
+                  options={formats.map(({ id, label }) => ({ value: id, label }))}
+                />
               </label>
               <label className="grid gap-1">
                 Number of questions
