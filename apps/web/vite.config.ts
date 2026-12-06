@@ -5,22 +5,55 @@ import { resolve } from 'path';
 export default defineConfig(({ mode }) => {
   if (['preview', 'production'].includes(process.env['VERCEL_ENV'] ?? '')) {
     const settings = loadEnv(mode, process.cwd());
-    for (const name of ['VITE_SUPABASE_URL', 'VITE_API_URL']) {
-      let url: URL;
+    const supabaseRaw = (
+      settings['VITE_SUPABASE_URL'] ??
+      process.env['VITE_SUPABASE_URL'] ??
+      ''
+    ).trim();
+    let supabaseUrl: URL;
+    try {
+      supabaseUrl = new URL(supabaseRaw);
+    } catch {
+      throw new Error('VITE_SUPABASE_URL must be an absolute HTTPS URL.');
+    }
+    if (
+      supabaseUrl.protocol !== 'https:' ||
+      supabaseUrl.username ||
+      supabaseUrl.password ||
+      supabaseUrl.search ||
+      supabaseUrl.hash
+    ) {
+      throw new Error('VITE_SUPABASE_URL must be an absolute HTTPS URL.');
+    }
+
+    const anonKey = (
+      settings['VITE_SUPABASE_ANON_KEY'] ??
+      process.env['VITE_SUPABASE_ANON_KEY'] ??
+      ''
+    ).trim();
+    if (!anonKey) {
+      throw new Error('VITE_SUPABASE_ANON_KEY is required.');
+    }
+
+    const apiRaw = (settings['VITE_API_URL'] ?? process.env['VITE_API_URL'] ?? '/api').trim();
+    if (apiRaw !== '/api') {
+      let apiUrl: URL;
       try {
-        url = new URL(settings[name] ?? '');
+        apiUrl = new URL(apiRaw);
       } catch {
-        throw new Error(name + ' must be an absolute HTTPS URL.');
+        throw new Error('VITE_API_URL must be "/api" or an absolute HTTPS URL ending in /api.');
       }
-      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-        throw new Error(name + ' must be an absolute HTTPS URL.');
-      }
-      if (name === 'VITE_API_URL' && url.pathname.replace(/\/$/, '') !== '/api') {
-        throw new Error('VITE_API_URL must end in /api.');
+      if (
+        apiUrl.protocol !== 'https:' ||
+        apiUrl.username ||
+        apiUrl.password ||
+        apiUrl.search ||
+        apiUrl.hash ||
+        apiUrl.pathname.replace(/\/$/, '') !== '/api'
+      ) {
+        throw new Error('VITE_API_URL must be "/api" or an absolute HTTPS URL ending in /api.');
       }
     }
-    if (!settings['VITE_SUPABASE_ANON_KEY']?.trim())
-      throw new Error('VITE_SUPABASE_ANON_KEY is required.');
   }
   return {
     plugins: [react()],

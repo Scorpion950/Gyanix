@@ -29,7 +29,7 @@ Open [Gyanix](http://localhost:5173). Vite forwards `/api` to Express on port 30
 
 | Scope                                     | Variables                                                                                                                                             |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Web, public](apps/web/.env.example)      | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL`. Use `/api` locally.                                                                    |
+| [Web, public](apps/web/.env.example)      | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL` (`/api`), optional `VITE_APP_URL`.                                                      |
 | [API, server-only](apps/api/.env.example) | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NODE_ENV`, `APP_URL`, `API_URL`, `ALLOWED_ORIGINS`. Local `PORT` defaults to 3001. |
 | API, optional provider settings           | `ENCRYPTION_KEY`, `YOUTUBE_API_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `JUDGE0_URL`, `JUDGE0_TOKEN`.                                                  |
 
@@ -69,20 +69,29 @@ Playlist imports, YouTube video search, and roadmap lecture recommendations requ
 
 Run `psql $env:DATABASE_URL -X -v ON_ERROR_STOP=1 -f supabase/tests/workspace_integrity.sql` against a disposable database with the Gyanix schema and Supabase Auth installed. The [suite](supabase/tests/workspace_integrity.sql) rolls back its changes.
 
-## Vercel handoff
+## Vercel deployment (multi-service)
 
-Create two Vercel projects from the repository. Set Node.js **24.x**, enable **Include source files outside of the Root Directory**, and set `ENABLE_EXPERIMENTAL_COREPACK=1` to use the root pnpm pin. Both configurations install with `pnpm install --frozen-lockfile` and build `@gyanix/shared` before the application. [Vercel monorepos](https://vercel.com/docs/monorepos) · [Corepack configuration](https://vercel.com/docs/builds/configure-a-build#corepack)
+Deploy Gyanix as a single Vercel project from the repository root (`./`) using [Vercel Services](https://vercel.com/docs/services) configured in [`vercel.json`](vercel.json). Set Node.js **24.x** and `ENABLE_EXPERIMENTAL_COREPACK=1` so Vercel uses the pinned `pnpm@10.5.2` workspace.
 
-| Project | Root       | Build and entry                                                                                              |
-| ------- | ---------- | ------------------------------------------------------------------------------------------------------------ |
-| Web     | `apps/web` | Vite builds `dist` and serves SPA routes. [Web configuration](apps/web/vercel.json)                          |
-| API     | `apps/api` | Express on Fluid compute uses [`src/app.ts`](apps/api/src/app.ts). [API configuration](apps/api/vercel.json) |
+| Service | Root       | Framework | Routing   | Build command                                                              | Output / Entry |
+| ------- | ---------- | --------- | --------- | -------------------------------------------------------------------------- | -------------- |
+| `web`   | `apps/web` | `vite`    | `/*`      | `pnpm --filter @gyanix/shared build && pnpm --filter @gyanix/web build`    | `dist`         |
+| `api`   | `apps/api` | `express` | `/api/*`  | `pnpm --filter @gyanix/shared build && pnpm --filter @gyanix/api build`    | `src/app.ts`   |
 
-1. Set the environment variables above for Preview and Production, using separate Supabase projects and credentials. Set `VITE_API_URL` to the matching HTTPS API URL ending in `/api`, `NODE_ENV` to `production` for the API, and `APP_URL` and `API_URL` to the corresponding HTTPS origins. Add the web origins to the API's comma-separated `ALLOWED_ORIGINS`.
-2. Apply pending migrations before checking `/api/ready`. It checks the YouTube credential table from [migration 026](supabase/migrations/026_youtube_integration.sql). [Migration 027](supabase/migrations/027_message_notifications.sql) enables new direct-message notifications.
-3. Allow each frontend's auth callback and reset URLs in Supabase. Enable Realtime for `notifications`, `messages`, `study_rooms`, `room_participants`, `room_messages`, and `room_invitations`.
-4. Keep sufficient API function duration for provider work. Playlist pagination can take up to 45 seconds, Gemini calls have an 8.5-second SDK timeout per attempt, and Judge0 calls allow 10 seconds each. [Vercel function duration](https://vercel.com/docs/functions/configuring-functions/duration)
-5. On Preview, verify `/api/health`, `/api/ready`, CORS, direct refreshes on nested routes, auth redirects, Realtime, and the providers you enabled.
+Both services run under one public HTTPS domain, so browser requests use relative `/api/...` paths and no Vercel `bindings` are required.
+
+1. **Project environment variables (Preview & Production):**
+   - **Frontend (`VITE_*`, public):** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL=/api`.
+   - **Backend (server-only, never `VITE_*`):** `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NODE_ENV=production`, `APP_URL`, `API_URL`, `ALLOWED_ORIGINS` (use your single Vercel HTTPS origin; when omitted on Vercel, `env.ts` falls back to Vercel's HTTPS deployment origin).
+   - **Optional integrations (backend):** `ENCRYPTION_KEY` (32-byte hex for Admin-managed YouTube credentials in Settings → Integrations), `GEMINI_API_KEY`, `GEMINI_MODEL`, `YOUTUBE_API_KEY` (legacy fallback), `JUDGE0_URL`, `JUDGE0_TOKEN`.
+2. **Supabase configuration after deployment:**
+   - Apply pending migrations (including [migration 026](supabase/migrations/026_youtube_integration.sql), [migration 027](supabase/migrations/027_message_notifications.sql), and [migration 028](supabase/migrations/028_collaboration_polish.sql)).
+   - Set **Authentication → URL Configuration → Site URL** to your production HTTPS origin and add both production and `http://localhost:5173` `/auth/callback` and `/reset-password` entries under **Redirect URLs** (keep Google/GitHub provider callbacks pointing to Supabase's `/auth/v1/callback`).
+   - Ensure Realtime is enabled for `notifications`, `messages`, `conversation_participants`, `study_rooms`, `room_participants`, `room_messages`, and `room_invitations`.
+3. **Runtime limits & optional services:**
+   - [`vercel.json`](vercel.json) enables Fluid Compute (`"fluid": true`) and `maxDuration: 60` for `api` (`src/app.ts`) to cover YouTube playlist pagination (up to 45s), Gemini retries, and Judge0 timeouts cleanly.
+   - DSA/Playground code execution is delegated to an external `JUDGE0_URL` sandbox rather than running untrusted code inside Vercel Functions.
+   - Verify `/api/health`, `/api/ready`, nested SPA route refreshes (`/dashboard`, `/rooms/:id`), auth redirects, and enabled integrations on Preview before promoting to Production.
 
 ## Contributing
 

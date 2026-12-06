@@ -80,6 +80,8 @@ export function errorHandler(err: any, req: Request, res: Response, _next: NextF
     'ADMIN_LOOKUP_FAILED',
     'RUNNER_UNAVAILABLE',
     'RUNNER_BUSY',
+    'MIGRATION_REQUIRED',
+    'STORAGE_UNAVAILABLE',
   ];
   // Generic user-facing message for other server errors
   const message =

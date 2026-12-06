@@ -2,12 +2,14 @@ import { config } from 'dotenv';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
-config({
-  path: ['.env.local', '.env'].map((name) =>
-    fileURLToPath(new URL(`../../${name}`, import.meta.url)),
-  ),
-  quiet: true,
-});
+if (process.env['VERCEL'] !== '1') {
+  config({
+    path: ['.env.local', '.env'].map((name) =>
+      fileURLToPath(new URL(`../../${name}`, import.meta.url)),
+    ),
+    quiet: true,
+  });
+}
 
 const EnvSchema = z
   .object({
@@ -95,7 +97,27 @@ function validateEnv() {
     };
   }
 
-  const result = EnvSchema.safeParse(process.env);
+  const vercelHost =
+    process.env['VERCEL_ENV'] === 'production'
+      ? process.env['VERCEL_PROJECT_PRODUCTION_URL'] || process.env['VERCEL_URL']
+      : process.env['VERCEL_URL'] || process.env['VERCEL_PROJECT_PRODUCTION_URL'];
+  const vercelOrigin = vercelHost
+    ? `https://${vercelHost.replace(/^https?:\/\//i, '').replace(/\/+$/, '')}`
+    : undefined;
+  const appUrl = process.env['APP_URL']?.trim() || vercelOrigin;
+  const normalizedEnv: Record<string, string | undefined> = {
+    ...process.env,
+    ...(process.env['VERCEL'] === '1' &&
+    ['production', 'preview'].includes(process.env['VERCEL_ENV'] ?? '') &&
+    !process.env['NODE_ENV']
+      ? { NODE_ENV: 'production' }
+      : {}),
+    ...(appUrl ? { APP_URL: appUrl } : {}),
+    ...(!process.env['API_URL']?.trim() && appUrl ? { API_URL: appUrl } : {}),
+    ...(!process.env['ALLOWED_ORIGINS']?.trim() && appUrl ? { ALLOWED_ORIGINS: appUrl } : {}),
+  };
+
+  const result = EnvSchema.safeParse(normalizedEnv);
   if (!result.success) {
     console.error('[env] ❌ Invalid environment variables:');
     result.error.issues.forEach((issue) => {

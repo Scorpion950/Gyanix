@@ -21,6 +21,7 @@ import { env } from './config/env.js';
 
 export function createApp(): express.Application {
   const app = express();
+  app.set('trust proxy', 1);
 
   // ─── Security middleware ───────────────────────────────────────────────────
   app.use(
@@ -39,13 +40,30 @@ export function createApp(): express.Application {
   );
 
   // ─── CORS ─────────────────────────────────────────────────────────────────
-  const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim());
+  const originSet = new Set<string>();
+  const addOrigin = (candidate?: string) => {
+    if (!candidate) return;
+    const raw = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
+    try {
+      originSet.add(new URL(raw).origin);
+    } catch {
+      // Invalid entries are rejected by env validation or ignored.
+    }
+  };
+  for (const entry of env.ALLOWED_ORIGINS.split(',')) addOrigin(entry.trim());
+  addOrigin(env.APP_URL);
+  addOrigin(env.API_URL);
+  if (process.env['VERCEL'] === '1') {
+    addOrigin(process.env['VERCEL_URL']);
+    addOrigin(process.env['VERCEL_BRANCH_URL']);
+    addOrigin(process.env['VERCEL_PROJECT_PRODUCTION_URL']);
+  }
   app.use(
     cors({
       origin: (origin, callback) => {
         // Non-browser requests still pass through the same route authorization.
         if (!origin || env.NODE_ENV === 'development') return callback(null, true);
-        if (allowedOrigins.includes(origin)) return callback(null, true);
+        if (originSet.has(origin)) return callback(null, true);
         return callback(null, false);
       },
       credentials: true,
@@ -74,6 +92,14 @@ export function createApp(): express.Application {
   app.use('/api', searchChallengesRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/integrations', integrationsRouter);
+
+  // Return structured JSON for unknown /api/* routes instead of Express HTML 404.
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      success: false,
+      error: { code: 'NOT_FOUND', message: 'API route not found.' },
+    });
+  });
 
   // ─── Global error handler (must be last) ──────────────────────────────────
   app.use(errorHandler);

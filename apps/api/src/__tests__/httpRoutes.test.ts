@@ -80,4 +80,14 @@ describe('HTTP Endpoints & Security Middleware', () => {
     expect(body.success).toBe(false);
     expect(body.error.code).toBe('UNAUTHORIZED');
   });
+
+  it('returns structured JSON 404 for unknown /api routes instead of HTML', async () => {
+    const res = await fetch(`${baseUrl}/api/non-existent-route`);
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(await res.json()).toEqual({
+      success: false,
+      error: { code: 'NOT_FOUND', message: 'API route not found.' },
+    });
+  });
 });
