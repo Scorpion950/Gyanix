@@ -2,50 +2,35 @@ import { Combobox } from '@/components/ui/ValuePicker.tsx';
 import { pollWithBackoff } from '@/lib/queryClient.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clipboard, Pause, Play, Plus, Send, Users } from 'lucide-react';
+import { replaceEqualDeep, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Clipboard, Plus, Send, Users } from 'lucide-react';
 import { getYouTubeVideoId } from '@gyanix/shared';
 import { ApiError, apiRequest } from '@/lib/api.ts';
 import { supabase } from '@/lib/supabase.ts';
-import { formatTimestamp } from '@/lib/utils.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
-import { YouTubePlayer, type YouTubePlayerHandle } from '@/components/video/YouTubePlayer.tsx';
+import { YouTubePlayer } from '@/components/video/YouTubePlayer.tsx';
 import { Button } from '@/components/ui/Button.tsx';
 import { Card } from '@/components/ui/Card.tsx';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog.tsx';
 import { Input } from '@/components/ui/Input.tsx';
 import type { Person } from '@/features/profile/usePeopleSearch.ts';
-import {
-  roomPosition,
-  shouldSharePlayerStart,
-  syncRoomPlayer,
-  type PlaybackState,
-} from './playback.ts';
+import { mergeRoomSnapshot, roomPosition, type RoomPlayback } from './playback.ts';
+import { useRoomPlayback } from './useRoomPlayback.ts';
 
 type Point = [number, number];
 type Stroke = { points: Point[] };
-type Room = PlaybackState & {
+type Room = RoomPlayback & {
   id: string;
   name: string;
   topic: string;
   description?: string;
   host_id: string;
   join_code: string;
-  current_video_url: string | null;
   allow_participant_control: boolean;
-  playback_version: number;
-  queue: string[];
   participants: { user_id: string; name: string }[];
   whiteboard_data?: { strokes?: Stroke[] };
 };
 type Message = { id: string; sender_id: string; name: string; content: string; created_at: string };
-type Update = {
-  timestampSeconds: number;
-  isPlaying: boolean;
-  currentVideoUrl?: string;
-  queue?: string[];
-};
-
 export function StudyRoomWorkspace() {
   const { id } = useParams();
   return id ? <RoomPage id={id} key={id} /> : null;
@@ -60,29 +45,19 @@ function RoomPage({ id }: { id: string }) {
   const [invite, setInvite] = useState('');
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState<'watch' | 'board'>('watch');
-  const [localClock, setLocalClock] = useState(Date.now);
-  const [duration, setDuration] = useState(0);
-  const [seek, setSeek] = useState<string | null>(null);
-  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
-  const player = useRef<YouTubePlayerHandle | null>(null);
-  const savingPlayback = useRef(false);
-  const roomRef = useRef<Room>();
   const key = ['study-room', id];
   const chatKey = ['room-chat', id];
   const endpoint = `/rooms/${id}`;
   const query = useQuery({
     queryKey: key,
-    queryFn: async ({ signal }) => {
-      const fetched = await apiRequest<Room>(endpoint, { signal });
-      const cached = cache.getQueryData<Room>(key);
-      return cached && cached.playback_version > fetched.playback_version ? cached : fetched;
-    },
+    queryFn: ({ signal }) => apiRequest<Room>(endpoint, { signal }),
+    structuralSharing: (previous, incoming) =>
+      replaceEqualDeep(previous, mergeRoomSnapshot(previous as Room | undefined, incoming as Room)),
     refetchInterval: pollWithBackoff(5000),
     retry: false,
   });
   const room = query.data;
-  roomRef.current = room;
   const chat = useQuery({
     queryKey: chatKey,
     queryFn: ({ signal }) => apiRequest<Message[]>(`${endpoint}/chat`, { signal }),
@@ -97,15 +72,12 @@ function RoomPage({ id }: { id: string }) {
     enabled: host,
     queryFn: ({ signal }) => apiRequest<Person[]>('/users/friends', { signal }),
   });
-  const activeVideo = room?.current_video_url ? getYouTubeVideoId(room.current_video_url) : null;
+  const playback = useRoomPlayback(id, room, canControl, tab === 'watch');
+  const activeVideo = playback.videoId;
+  const videoQueue = playback.state?.queue ?? [];
   const accessLost =
     query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
   const roomAvailable = room && !accessLost;
-
-  function reconcile(state: Room, instance: YouTubePlayerHandle, force = false) {
-    const video = state.current_video_url && getYouTubeVideoId(state.current_video_url);
-    if (video && !savingPlayback.current) syncRoomPlayer(state, instance, video, force);
-  }
 
   useEffect(() => {
     if (!userId) return;
@@ -118,12 +90,15 @@ function RoomPage({ id }: { id: string }) {
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'study_rooms', filter: `id=eq.${id}` },
         (payload) => {
+          const version = Number(payload.new['playback_version']);
+          if (!Number.isInteger(version) || payload.new['is_active'] === false) {
+            refresh();
+            return;
+          }
           cache.setQueryData<Room>(['study-room', id], (previous) => {
-            if (!previous || Number(payload.new['playback_version']) < previous.playback_version)
-              return previous;
-            return { ...previous, ...payload.new };
+            if (!previous || version < previous.playback_version) return previous;
+            return { ...previous, ...payload.new, playback_version: version };
           });
-          refresh();
         },
       )
       .on(
@@ -151,52 +126,6 @@ function RoomPage({ id }: { id: string }) {
     };
   }, [cache, id, userId]);
 
-  useEffect(() => {
-    if (tab !== 'watch') return;
-    const clock = window.setInterval(() => setLocalClock(Date.now()), 1000);
-    const drift = window.setInterval(() => {
-      if (roomRef.current && player.current) reconcile(roomRef.current, player.current);
-    }, 5500);
-    return () => {
-      window.clearInterval(clock);
-      window.clearInterval(drift);
-    };
-  }, [tab, activeVideo]);
-
-  const update = useMutation({
-    mutationFn: async (input: Update) => {
-      await cache.cancelQueries({ queryKey: key });
-      return apiRequest<Room>(`${endpoint}/sync`, {
-        method: 'POST',
-        body: JSON.stringify({ ...input, expectedVersion: roomRef.current?.playback_version }),
-      });
-    },
-    onSuccess: (updated) => {
-      roomRef.current = cache.setQueryData<Room>(key, (previous) =>
-        previous && updated.playback_version >= previous.playback_version
-          ? { ...previous, ...updated, participants: previous.participants }
-          : previous,
-      );
-      setSeek(null);
-    },
-    onError: () => void cache.invalidateQueries({ queryKey: key }),
-    onSettled: () => {
-      savingPlayback.current = false;
-    },
-  });
-  useEffect(() => {
-    const current = roomRef.current;
-    if (current && player.current && tab === 'watch') reconcile(current, player.current, true);
-  }, [room?.playback_version, tab, update.isPending]);
-  function publishPlayback(input: Update, localControl = false) {
-    if (savingPlayback.current) return;
-    savingPlayback.current = true;
-    if (localControl) {
-      if (input.isPlaying) player.current?.playVideo();
-      else player.current?.pauseVideo();
-    }
-    update.mutate(input);
-  }
   const action = useMutation({
     mutationFn: ({ route, values }: { route: string; values?: unknown }) =>
       apiRequest(`${endpoint}/${route}`, { method: 'POST', body: JSON.stringify(values ?? {}) }),
@@ -215,19 +144,8 @@ function RoomPage({ id }: { id: string }) {
       }
     },
   });
-  const elapsed = room ? Math.floor(roomPosition(room, localClock, duration)) : 0;
-  function positionOf(instance: YouTubePlayerHandle | null) {
-    const position = instance?.getCurrentTime();
-    return Math.min(
-      86_400,
-      Math.max(
-        0,
-        Math.floor(typeof position === 'number' && Number.isFinite(position) ? position : elapsed),
-      ),
-    );
-  }
   function setVideo(idToPlay: string, queue: string[]) {
-    publishPlayback({
+    playback.publish({
       currentVideoUrl: `https://youtu.be/${idToPlay}`,
       timestampSeconds: 0,
       isPlaying: false,
@@ -236,25 +154,26 @@ function RoomPage({ id }: { id: string }) {
   }
   function submitVideo(addToQueue: boolean) {
     const videoId = getYouTubeVideoId(videoInput);
-    if (!room || !videoId) {
+    const shared = playback.state;
+    if (!shared || !videoId) {
       setNotice('Enter a valid YouTube video link.');
       return;
     }
     setNotice('');
     if (addToQueue && activeVideo) {
-      if (room.queue.includes(videoId) || activeVideo === videoId) {
+      if (videoQueue.includes(videoId) || activeVideo === videoId) {
         setNotice('That lecture is already in the room queue.');
         return;
       }
-      publishPlayback({
-        queue: [...room.queue, videoId],
-        timestampSeconds: elapsed,
-        isPlaying: room.is_video_playing,
+      playback.publish({
+        queue: [...videoQueue, videoId],
+        timestampSeconds: roomPosition(shared),
+        isPlaying: shared.is_video_playing,
       });
     } else
       setVideo(
         videoId,
-        room.queue.filter((video) => video !== videoId),
+        videoQueue.filter((video) => video !== videoId),
       );
     setVideoInput('');
   }
@@ -352,194 +271,97 @@ function RoomPage({ id }: { id: string }) {
                 Copy room code
               </Button>
             </div>
-            {tab === 'watch' ? (
-              <>
-                {activeVideo && canControl && (
-                  <Button
-                    type="button"
-                    disabled={update.isPending}
-                    onClick={() =>
-                      publishPlayback(
-                        {
-                          timestampSeconds: positionOf(player.current),
-                          isPlaying: !room.is_video_playing,
-                        },
-                        true,
-                      )
-                    }
-                  >
-                    {room.is_video_playing ? <Pause size={16} /> : <Play size={16} />}
-                    {room.is_video_playing ? 'Pause for all' : 'Play for all'}
-                  </Button>
-                )}
-                {activeVideo ? (
-                  <YouTubePlayer
-                    key={activeVideo}
-                    videoId={activeVideo}
-                    title="Shared study room video"
-                    controls={false}
-                    startAt={elapsed}
-                    onReady={(instance) => {
-                      player.current = instance;
-                      setDuration(Math.floor(instance.getDuration() || 0));
-                      reconcile(room, instance, true);
-                    }}
-                    onUnavailable={(instance) => {
-                      if (player.current === instance) player.current = null;
-                    }}
-                    onAutoplayBlocked={() => setAutoplayBlocked(true)}
-                    onState={(state, instance) => {
-                      if (state === 1) {
-                        setAutoplayBlocked(false);
-                        setDuration(Math.floor(instance.getDuration() || 0));
-                        const shared = roomRef.current;
-                        if (
-                          shared &&
-                          shouldSharePlayerStart(shared, canControl, savingPlayback.current)
-                        ) {
-                          publishPlayback({
-                            timestampSeconds: positionOf(instance),
-                            isPlaying: true,
-                          });
-                        }
-                      }
-                      if (state === 0 && canControl && room.is_video_playing && !update.isPending) {
-                        const next = room.queue[0];
-                        if (next) setVideo(next, room.queue.slice(1));
-                        else
-                          publishPlayback({
-                            isPlaying: false,
-                            timestampSeconds: Math.floor(instance.getDuration() || elapsed),
-                          });
-                      }
-                    }}
-                  />
-                ) : (
-                  <Card className="p-6 text-text-muted">
-                    {canControl
-                      ? 'Choose a YouTube video to start watching together.'
-                      : 'Waiting for the host to choose a video.'}
-                  </Card>
-                )}
-                {autoplayBlocked && activeVideo && (
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      if (player.current) reconcile(room, player.current, true);
-                      setAutoplayBlocked(false);
-                    }}
-                  >
-                    Enable synchronized playback
-                  </Button>
-                )}
-                {activeVideo && canControl && (
-                  <Card className="p-3">
-                    <form
-                      className="flex flex-wrap items-end gap-2"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        if (!update.isPending)
-                          publishPlayback({
-                            timestampSeconds: Number(seek ?? elapsed),
-                            isPlaying: room.is_video_playing,
-                          });
-                      }}
-                    >
-                      <label className="grid gap-1">
-                        Position (seconds)
-                        <Input
-                          className="w-28"
-                          type="number"
-                          min={0}
-                          max={duration || 86400}
-                          value={seek ?? elapsed}
-                          onChange={(event) => setSeek(event.target.value)}
-                        />
-                      </label>
-                      <Button type="submit" variant="secondary" disabled={update.isPending}>
-                        Seek
-                      </Button>
-                    </form>
-                  </Card>
-                )}
-                {activeVideo && (
-                  <p className="font-mono text-sm text-text-muted">
-                    {formatTimestamp(elapsed)} {duration > 0 && `/ ${formatTimestamp(duration)}`}{' '}
-                    {!canControl && <span>· Host controls playback</span>}
-                  </p>
-                )}
-                {canControl && (
-                  <Card className="space-y-3 p-4">
-                    <form
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        if (!update.isPending) submitVideo(false);
-                      }}
-                      className="space-y-2"
-                    >
-                      <label className="grid gap-1">
-                        YouTube video link
-                        <Input
-                          value={videoInput}
-                          onChange={(event) => setVideoInput(event.target.value)}
-                          maxLength={450}
-                          required
-                        />
-                      </label>
-                      <div className="flex flex-wrap gap-2">
-                        <Button type="submit" disabled={!videoInput.trim() || update.isPending}>
-                          Select video
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          disabled={
-                            !videoInput.trim() || update.isPending || room.queue.length >= 100
-                          }
-                          onClick={() => submitVideo(true)}
-                        >
-                          <Plus size={16} />
-                          Add to queue
-                        </Button>
-                      </div>
-                    </form>
-                  </Card>
-                )}
-                <Card className="space-y-2 p-4">
-                  <h2 className="font-bold">Shared queue</h2>
-                  {!room.queue.length && <p className="text-text-muted">No videos are queued.</p>}
-                  <ol className="space-y-2">
-                    {room.queue.map((video, index) => (
-                      <li key={video} className="flex flex-wrap items-center justify-between gap-2">
-                        <a
-                          className="text-primary"
-                          href={`https://www.youtube.com/watch?v=${video}`}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          YouTube video {index + 1}
-                        </a>
-                        {canControl && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={update.isPending}
-                            onClick={() =>
-                              setVideo(
-                                video,
-                                room.queue.filter((item) => item !== video),
-                              )
-                            }
-                          >
-                            Select now
-                          </Button>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
+            <div hidden={tab !== 'watch'} className="space-y-4">
+              {activeVideo ? (
+                <YouTubePlayer
+                  key={activeVideo}
+                  videoId={activeVideo}
+                  title="Shared study room video"
+                  controls={false}
+                  startAt={playback.controls?.position ?? 0}
+                  shared={playback.controls}
+                  onReady={playback.onReady}
+                  onUnavailable={playback.onUnavailable}
+                  onAutoplayBlocked={playback.onAutoplayBlocked}
+                  onState={playback.onState}
+                />
+              ) : (
+                <Card className="p-6 text-text-muted">
+                  {canControl
+                    ? 'Choose a YouTube video to start watching together.'
+                    : 'Waiting for the host to choose a video.'}
                 </Card>
-              </>
-            ) : (
+              )}
+              {canControl && (
+                <Card className="space-y-3 p-4">
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (!playback.saving) submitVideo(false);
+                    }}
+                    className="space-y-2"
+                  >
+                    <label className="grid gap-1">
+                      YouTube video link
+                      <Input
+                        value={videoInput}
+                        onChange={(event) => setVideoInput(event.target.value)}
+                        maxLength={450}
+                        required
+                      />
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="submit" disabled={!videoInput.trim() || playback.saving}>
+                        Select video
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={!videoInput.trim() || playback.saving || videoQueue.length >= 100}
+                        onClick={() => submitVideo(true)}
+                      >
+                        <Plus size={16} />
+                        Add to queue
+                      </Button>
+                    </div>
+                  </form>
+                </Card>
+              )}
+              <Card className="space-y-2 p-4">
+                <h2 className="font-bold">Shared queue</h2>
+                {!videoQueue.length && <p className="text-text-muted">No videos are queued.</p>}
+                <ol className="space-y-2">
+                  {videoQueue.map((video, index) => (
+                    <li key={video} className="flex flex-wrap items-center justify-between gap-2">
+                      <a
+                        className="text-primary"
+                        href={`https://www.youtube.com/watch?v=${video}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        YouTube video {index + 1}
+                      </a>
+                      {canControl && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={playback.saving}
+                          onClick={() =>
+                            setVideo(
+                              video,
+                              videoQueue.filter((item) => item !== video),
+                            )
+                          }
+                        >
+                          Select now
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </Card>
+            </div>
+            {tab === 'board' && (
               <Whiteboard
                 room={room}
                 host={host}
@@ -551,9 +373,9 @@ function RoomPage({ id }: { id: string }) {
                 }
               />
             )}
-            {(notice || update.error) && (
-              <p role="status" className={update.error ? 'text-danger' : 'text-text-secondary'}>
-                {update.error?.message || notice}
+            {(notice || playback.error) && (
+              <p role="status" className={playback.error ? 'text-danger' : 'text-text-secondary'}>
+                {playback.error || notice}
               </p>
             )}
           </div>

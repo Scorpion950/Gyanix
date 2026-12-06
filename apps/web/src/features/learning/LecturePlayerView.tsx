@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, Play } from 'lucide-react';
-import { YouTubePlayer, type YouTubePlayerHandle } from '@/components/video/YouTubePlayer.tsx';
+import { YouTubePlayer } from '@/components/video/YouTubePlayer.tsx';
+import { mediaState } from '@/components/video/mediaPlayback.ts';
 import { useNoteWorkspace, setNoteDraft, type NoteDraft } from '@/features/notes/noteWorkspace.ts';
 import { apiRequest } from '@/lib/api.ts';
 import { Button } from '@/components/ui/Button.tsx';
@@ -43,14 +44,14 @@ export function LecturePlayerView() {
 function LecturePage({ itemId }: { itemId: string }) {
   const cache = useQueryClient();
   const [params] = useSearchParams();
-  const player = useRef<YouTubePlayerHandle | null>(null);
   const heartbeat = useRef(0);
   const playing = useRef(false);
   const status = useRef<LectureStatus>('not_started');
   const dirty = useRef(false);
   const positionRef = useRef(0);
-  const [current, setCurrent] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const savePosition = useRef<() => void>(() => {});
+  const [seekRequest, setSeekRequest] = useState<{ seconds: number }>();
+  const [notePosition, setNotePosition] = useState(0);
   const [note, setNote] = useState('');
   const [question, setQuestion] = useState('');
   const [syncError, setSyncError] = useState(false);
@@ -133,11 +134,16 @@ function LecturePage({ itemId }: { itemId: string }) {
 
   useEffect(() => {
     let mounted = true;
-    let lastSent = 0;
+    let lastSent: number | undefined;
     let inFlight = false;
+    let flushQueued = false;
     let previousTick = Date.now();
     function persist(keepalive = false) {
-      if (!dirty.current || positionRef.current === lastSent || inFlight) return;
+      if (!dirty.current || positionRef.current === lastSent) return;
+      if (inFlight) {
+        flushQueued = true;
+        return;
+      }
       inFlight = true;
       const value = positionRef.current;
       void apiRequest(`${endpoint}/progress`, {
@@ -148,6 +154,17 @@ function LecturePage({ itemId }: { itemId: string }) {
         .then(() => {
           lastSent = value;
           if (mounted) setSyncError(false);
+          cache.setQueryData<Lecture>(
+            ['lecture-item', itemId],
+            (entry) =>
+              entry && {
+                ...entry,
+                progress: {
+                  status: entry.progress?.status ?? (value > 0 ? 'watching' : 'not_started'),
+                  playback_seconds: value,
+                },
+              },
+          );
           void cache.invalidateQueries({ queryKey: ['recent-lecture'] });
         })
         .catch(() => {
@@ -155,6 +172,10 @@ function LecturePage({ itemId }: { itemId: string }) {
         })
         .finally(() => {
           inFlight = false;
+          if (flushQueued) {
+            flushQueued = false;
+            persist(!mounted || document.visibilityState === 'hidden');
+          }
         });
     }
     function flush() {
@@ -165,13 +186,6 @@ function LecturePage({ itemId }: { itemId: string }) {
     }
     const ticker = window.setInterval(() => {
       const clock = Date.now();
-      if (player.current) {
-        const seconds = Math.floor(player.current.getCurrentTime() || 0);
-        if (playing.current && seconds !== positionRef.current) dirty.current = true;
-        positionRef.current = seconds;
-        setCurrent(seconds);
-        setDuration(Math.floor(player.current.getDuration() || 0));
-      }
       if (playing.current && document.visibilityState === 'visible')
         heartbeat.current += Math.min(2, (clock - previousTick) / 1000);
       if (heartbeat.current >= 30) {
@@ -183,15 +197,12 @@ function LecturePage({ itemId }: { itemId: string }) {
         }).catch(() => {});
       }
       previousTick = clock;
-      if (playing.current && dirty.current && Math.abs(positionRef.current - lastSent) >= 15)
+      if (playing.current && dirty.current && Math.abs(positionRef.current - (lastSent ?? 0)) >= 15)
         persist();
     }, 1000);
-    function onPause() {
-      persist();
-    }
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', onVisibility);
-    pauseHandler.current = onPause;
+    savePosition.current = persist;
     return () => {
       mounted = false;
       flush();
@@ -202,7 +213,6 @@ function LecturePage({ itemId }: { itemId: string }) {
   }, [cache, endpoint, itemId]);
 
   const progress = lecture.data?.progress;
-  const pauseHandler = useRef<() => void>(() => {});
   const queue = path.data ? orderedItems(path.data) : [];
   const index = queue.findIndex((item) => item.id === itemId);
   const previous = index > 0 ? queue[index - 1] : undefined;
@@ -210,12 +220,6 @@ function LecturePage({ itemId }: { itemId: string }) {
   const startAt = params.has('t')
     ? Math.min(86400, Math.max(0, Number(params.get('t')) || 0))
     : (progress?.playback_seconds ?? 0);
-  const seek = (seconds: number) => {
-    player.current?.seekTo(seconds, true);
-    positionRef.current = seconds;
-    setCurrent(seconds);
-    dirty.current = true;
-  };
   const data = lecture.data;
   return (
     <div className="workspace-page">
@@ -258,33 +262,32 @@ function LecturePage({ itemId }: { itemId: string }) {
                 videoId={data.youtubeVideoId}
                 title={data.title}
                 startAt={startAt}
-                onReady={(instance) => {
-                  player.current = instance;
-                  positionRef.current = startAt;
-                  setCurrent(startAt);
+                durationHint={data.durationSeconds}
+                seekRequest={seekRequest}
+                onPosition={(seconds, reason) => {
+                  if (reason !== 'initial' && seconds !== positionRef.current) dirty.current = true;
+                  positionRef.current = seconds;
+                  setNotePosition(seconds);
+                  if (
+                    reason === 'pause' ||
+                    reason === 'seek' ||
+                    (reason === 'sample' && !playing.current)
+                  )
+                    savePosition.current();
                 }}
-                onUnavailable={(instance) => {
-                  if (player.current !== instance) return;
-                  player.current = null;
+                onUnavailable={() => {
                   playing.current = false;
                 }}
-                onState={(state, instance) => {
-                  positionRef.current = Math.floor(instance.getCurrentTime() || 0);
-                  playing.current = state === 1;
-                  if (state === 2) pauseHandler.current();
-                  if (state === 0 && status.current !== 'completed') complete.mutate('completed');
+                onState={(state) => {
+                  playing.current = state === mediaState.playing;
+                  if (state === mediaState.ended && status.current !== 'completed')
+                    complete.mutate('completed');
                 }}
               />
             ) : (
               <Card className="p-5">This video is unavailable.</Card>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-sm text-text-secondary">
-                {formatTimestamp(current)} /{' '}
-                {duration || data.durationSeconds
-                  ? formatTimestamp(duration || data.durationSeconds)
-                  : '–:–'}
-              </span>
               <div className="flex flex-wrap gap-2">
                 {previous && (
                   <Button asChild size="sm" variant="secondary">
@@ -326,7 +329,7 @@ function LecturePage({ itemId }: { itemId: string }) {
                 <textarea
                   className="workspace-textarea min-h-24 w-full"
                   aria-label="Lecture note"
-                  placeholder={`Write a note at ${formatTimestamp(current)}`}
+                  placeholder={`Write a note at ${formatTimestamp(notePosition)}`}
                   value={note}
                   maxLength={40000}
                   onChange={(event) => setNote(event.target.value)}
@@ -370,7 +373,7 @@ function LecturePage({ itemId }: { itemId: string }) {
                     <button
                       type="button"
                       className="font-mono text-primary"
-                      onClick={() => seek(saved.timestamp_seconds)}
+                      onClick={() => setSeekRequest({ seconds: saved.timestamp_seconds })}
                     >
                       {formatTimestamp(saved.timestamp_seconds)}
                     </button>

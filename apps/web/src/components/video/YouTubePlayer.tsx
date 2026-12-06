@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Pause, Play } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
+import { PlaybackTimeline } from './PlaybackTimeline.tsx';
+import { mediaSeconds, mediaState, seekMedia } from './mediaPlayback.ts';
 
 export interface YouTubePlayerHandle {
   getCurrentTime(): number;
   getDuration(): number;
   getPlayerState(): number;
-  getVideoData(): { video_id: string };
+  getVideoData(): { video_id: string; isLive?: boolean };
   playVideo(): void;
   pauseVideo(): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
@@ -85,10 +87,23 @@ type Props = {
   title: string;
   startAt?: number;
   controls?: boolean;
+  durationHint?: number;
+  seekRequest?: { seconds: number } | undefined;
+  onPosition?: (seconds: number, reason: 'initial' | 'sample' | 'pause' | 'seek') => void;
   onReady?: (player: YouTubePlayerHandle) => void;
   onUnavailable?: (player: YouTubePlayerHandle) => void;
   onState?: (state: number, player: YouTubePlayerHandle) => void;
   onAutoplayBlocked?: () => void;
+  shared?:
+    | {
+        position: number;
+        playing: boolean;
+        canControl: boolean;
+        toggle: (player: YouTubePlayerHandle) => void;
+        seek: (seconds: number) => void;
+        join: (player: YouTubePlayerHandle) => void;
+      }
+    | undefined;
 };
 
 export function YouTubePlayer({
@@ -96,32 +111,104 @@ export function YouTubePlayer({
   title,
   startAt = 0,
   controls = true,
+  durationHint = 0,
+  seekRequest,
+  onPosition,
   onReady,
   onUnavailable,
   onState,
   onAutoplayBlocked,
+  shared,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const instance = useRef<YouTubePlayerHandle>();
   const playbackTimer = useRef<number>();
-  const callbacks = useRef({ onReady, onUnavailable, onState, onAutoplayBlocked, title, startAt });
-  callbacks.current = { onReady, onUnavailable, onState, onAutoplayBlocked, title, startAt };
+  const callbacks = useRef({
+    onReady,
+    onUnavailable,
+    onState,
+    onAutoplayBlocked,
+    onPosition,
+    title,
+    startAt,
+    shared,
+  });
+  callbacks.current = {
+    onReady,
+    onUnavailable,
+    onState,
+    onAutoplayBlocked,
+    onPosition,
+    title,
+    startAt,
+    shared,
+  };
+  const clock = useRef({ videoId, seconds: startAt });
+  const seeking = useRef<{ seconds: number; until: number }>();
+  const localTarget = useRef<boolean>();
+  const handledSeek = useRef<Props['seekRequest']>();
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [position, setPosition] = useState(Math.floor(startAt));
+  const [duration, setDuration] = useState(0);
+  const [live, setLive] = useState(false);
   const [showPlaybackHint, setShowPlaybackHint] = useState(false);
+
+  const reportPosition = useCallback(
+    (seconds: number, reason: 'initial' | 'sample' | 'pause' | 'seek') => {
+      const next = Math.floor(mediaSeconds(seconds, clock.current.seconds));
+      const changed = next !== Math.floor(clock.current.seconds);
+      clock.current.seconds = seconds;
+      if (changed || reason === 'initial') setPosition(next);
+      if (changed || reason !== 'sample') callbacks.current.onPosition?.(next, reason);
+    },
+    [],
+  );
 
   useEffect(() => {
     const node = container.current;
     if (!node) return;
     let player: YouTubePlayerHandle | undefined;
+    let frameTimer: number | undefined;
     let mounted = true;
     let failed = false;
+    if (clock.current.videoId !== videoId) {
+      clock.current = { videoId, seconds: callbacks.current.startAt };
+      handledSeek.current = undefined;
+    }
+    const initial = callbacks.current.shared?.position ?? clock.current.seconds;
+    seeking.current = initial > 0 ? { seconds: initial, until: Infinity } : undefined;
+    localTarget.current = undefined;
     setError(null);
     setReady(false);
     setPlaying(false);
+    setPosition(Math.floor(initial));
+    setDuration(0);
+    setLive(false);
     setShowPlaybackHint(false);
+    function sample(handle: YouTubePlayerHandle, state: number, pause = false) {
+      setDuration(Math.floor(mediaSeconds(handle.getDuration())));
+      const video = handle.getVideoData();
+      setLive(video?.isLive === true);
+      if (state !== mediaState.playing && state !== mediaState.paused && !pause) return;
+      if (callbacks.current.shared && state === mediaState.paused && !pause) return;
+      const time = mediaSeconds(handle.getCurrentTime(), clock.current.seconds);
+      const target = seeking.current;
+      if (target && Math.abs(time - target.seconds) > 2.5 && performance.now() < target.until) {
+        return;
+      }
+      seeking.current = undefined;
+      // Sample native solo seeks while paused. Sub-second jitter after pause is immaterial.
+      if (!pause && state === mediaState.paused && Math.abs(time - clock.current.seconds) < 1)
+        return;
+      reportPosition(time, pause ? 'pause' : 'sample');
+    }
+    const ticker = window.setInterval(() => {
+      const handle = instance.current;
+      if (handle) sample(handle, handle.getPlayerState());
+    }, 250);
     function releasePlayer() {
       window.clearTimeout(playbackTimer.current);
       const handle = instance.current;
@@ -131,16 +218,16 @@ export function YouTubePlayer({
     function fail(message: string) {
       if (!mounted || failed) return;
       failed = true;
-      window.clearTimeout(timer);
+      window.clearTimeout(frameTimer);
       releasePlayer();
+      window.clearInterval(ticker);
+      player?.destroy();
+      player = undefined;
+      node?.replaceChildren();
       setReady(false);
       setPlaying(false);
       setError(message);
     }
-    const timer = window.setTimeout(
-      () => fail('The YouTube player did not start. Try again or watch it on YouTube.'),
-      readyTimeout,
-    );
     void loadYouTube()
       .then((api) => {
         if (!mounted || failed) return;
@@ -155,34 +242,60 @@ export function YouTubePlayer({
           origin: window.location.origin,
           playsinline: '1',
           controls: controls ? '1' : '0',
-          start: String(Math.max(0, Math.floor(callbacks.current.startAt))),
+          disablekb: controls ? '0' : '1',
+          start: String(Math.floor(mediaSeconds(initial))),
           rel: '0',
         }).toString();
         target.src = embed.href;
         node.replaceChildren(target);
+        frameTimer = window.setTimeout(
+          () => fail('The YouTube player did not start. Try again or watch it on YouTube.'),
+          readyTimeout,
+        );
         player = new api.Player(target, {
           events: {
             onReady: ({ target: handle }) => {
               if (!mounted || failed) return;
-              window.clearTimeout(timer);
+              window.clearTimeout(frameTimer);
               instance.current = handle;
               setReady(true);
+              reportPosition(initial, 'initial');
               callbacks.current.onReady?.(handle);
+              sample(handle, handle.getPlayerState());
             },
             onStateChange: ({ target: handle, data }) => {
-              if (!mounted || failed) return;
-              if (data === 1) {
+              if (
+                !mounted ||
+                failed ||
+                handle !== instance.current ||
+                data !== handle.getPlayerState()
+              )
+                return;
+              if (
+                (localTarget.current === true && data === mediaState.playing) ||
+                (localTarget.current === false &&
+                  (data === mediaState.paused ||
+                    data === mediaState.cued ||
+                    data === mediaState.ended))
+              )
+                localTarget.current = undefined;
+              if (data === mediaState.playing) {
+                if (seeking.current?.until === Infinity)
+                  seeking.current.until = performance.now() + 2500;
                 window.clearTimeout(playbackTimer.current);
                 setPlaying(true);
                 setShowPlaybackHint(false);
-              } else if (data !== 3) {
+              } else if (data !== mediaState.buffering) {
+                window.clearTimeout(playbackTimer.current);
                 setPlaying(false);
               }
+              sample(handle, data, data === mediaState.paused || data === mediaState.ended);
               callbacks.current.onState?.(data, handle);
             },
             onError: ({ data }) => fail(playbackError(data)),
             onAutoplayBlocked: () => {
               if (!mounted || failed) return;
+              localTarget.current = undefined;
               window.clearTimeout(playbackTimer.current);
               setShowPlaybackHint(true);
               callbacks.current.onAutoplayBlocked?.();
@@ -195,41 +308,93 @@ export function YouTubePlayer({
       });
     return () => {
       mounted = false;
-      window.clearTimeout(timer);
+      window.clearTimeout(frameTimer);
+      window.clearInterval(ticker);
       releasePlayer();
       player?.destroy();
       node.replaceChildren();
     };
-  }, [videoId, controls, retry]);
+  }, [videoId, controls, reportPosition, retry]);
+
+  const seekTo = useCallback(
+    (seconds: number) => {
+      const handle = instance.current;
+      if (!handle) return;
+      const target = Math.min(duration || durationHint || 86400, mediaSeconds(seconds));
+      const room = callbacks.current.shared;
+      if (room && !room.canControl) return;
+      const willStayCued =
+        !(localTarget.current ?? playing) && handle.getPlayerState() !== mediaState.paused;
+      seeking.current = {
+        seconds: target,
+        until: willStayCued ? Infinity : performance.now() + 2500,
+      };
+      reportPosition(target, 'seek');
+      if (room) room.seek(target);
+      else seekMedia(handle, videoId, target, localTarget.current ?? playing);
+    },
+    [duration, durationHint, playing, reportPosition, videoId],
+  );
+
+  useEffect(() => {
+    if (!ready || !seekRequest || handledSeek.current === seekRequest) return;
+    handledSeek.current = seekRequest;
+    seekTo(seekRequest.seconds);
+  }, [ready, seekRequest, seekTo]);
+
+  const sharedPlaying = shared?.playing === true;
+  const inRoom = Boolean(shared);
+  useEffect(() => {
+    if (inRoom && !sharedPlaying) {
+      setShowPlaybackHint(false);
+      return;
+    }
+    if (!sharedPlaying || !ready || playing || showPlaybackHint) return;
+    const timer = window.setTimeout(() => {
+      setShowPlaybackHint(true);
+      callbacks.current.onAutoplayBlocked?.();
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [inRoom, sharedPlaying, ready, playing, showPlaybackHint]);
+
+  const interactive = shared?.canControl ?? true;
+  useEffect(() => {
+    const iframe = container.current?.querySelector('iframe');
+    if (iframe) iframe.tabIndex = interactive ? 0 : -1;
+  }, [interactive, ready]);
+
+  function toggle() {
+    const handle = instance.current;
+    if (!handle) return;
+    const room = callbacks.current.shared;
+    if (room) {
+      if (room.canControl) room.toggle(handle);
+      return;
+    }
+    window.clearTimeout(playbackTimer.current);
+    const next = !(localTarget.current ?? playing);
+    localTarget.current = next;
+    if (!next) handle.pauseVideo();
+    else {
+      setShowPlaybackHint(false);
+      playbackTimer.current = window.setTimeout(() => {
+        localTarget.current = undefined;
+        setShowPlaybackHint(true);
+      }, readyTimeout);
+      const target = seeking.current;
+      if (target) seeking.current = { seconds: target.seconds, until: performance.now() + 2500 };
+      if (target && handle.getPlayerState() !== mediaState.paused) {
+        // A Play sent while a cue is still loading can be superseded by that cue.
+        handle.loadVideoById({ videoId, startSeconds: target.seconds });
+      } else {
+        handle.playVideo();
+      }
+    }
+  }
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        {controls && !error && (
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={!ready}
-            onClick={() => {
-              const player = instance.current;
-              if (!player) return;
-              window.clearTimeout(playbackTimer.current);
-              if (playing) {
-                player.pauseVideo();
-              } else {
-                setShowPlaybackHint(false);
-                playbackTimer.current = window.setTimeout(
-                  () => setShowPlaybackHint(true),
-                  readyTimeout,
-                );
-                player.playVideo();
-              }
-            }}
-          >
-            {playing ? <Pause size={16} /> : <Play size={16} />}
-            {playing ? 'Pause video' : 'Play video'}
-          </Button>
-        )}
         <Button variant="secondary" asChild>
           <a
             href={`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`}
@@ -250,7 +415,11 @@ export function YouTubePlayer({
         <div
           ref={container}
           hidden={Boolean(error)}
-          className="absolute inset-0 [&_iframe]:block [&_iframe]:size-full"
+          className={
+            interactive
+              ? 'absolute inset-0 [&_iframe]:block [&_iframe]:size-full'
+              : 'pointer-events-none absolute inset-0 [&_iframe]:block [&_iframe]:size-full'
+          }
         />
         {!ready && !error && (
           <p
@@ -272,6 +441,29 @@ export function YouTubePlayer({
           </div>
         )}
       </div>
+      {!error && (
+        <PlaybackTimeline
+          position={shared && !shared.playing ? shared.position : position}
+          duration={duration || durationHint}
+          playing={shared?.playing ?? playing}
+          canControl={interactive}
+          shared={Boolean(shared)}
+          ready={ready}
+          live={live}
+          onToggle={toggle}
+          onSeek={seekTo}
+          joinPlayback={
+            shared?.playing && showPlaybackHint
+              ? () => {
+                  const handle = instance.current;
+                  if (!handle) return;
+                  setShowPlaybackHint(false);
+                  callbacks.current.shared?.join(handle);
+                }
+              : undefined
+          }
+        />
+      )}
     </div>
   );
 }
