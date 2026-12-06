@@ -7,7 +7,7 @@
       "framework": "express",
       "entrypoint": "src/app.ts",
       "installCommand": "pnpm install --frozen-lockfile",
-      "buildCommand": "pnpm --filter @gyanix/shared build && pnpm --filter @gyanix/api build",
+      "buildCommand": "pnpm --filter @gyanix/shared build && pnpm --filter @gyanix/api clean && pnpm --filter @gyanix/api typecheck",
       "functions": {
         "src/app.ts": {
           "maxDuration": 60
