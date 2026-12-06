@@ -306,17 +306,11 @@ export function ChallengesPage() {
   };
 
   return (
-    <div className="max-w-[1280px] mx-auto px-4 py-8 space-y-6">
+    <div className="workspace-page">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border">
+      <header className="workspace-page-header">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-              <Trophy className="w-3.5 h-3.5" />
-              Sprints & Milestones
-            </span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-text">Engineering Challenges</h1>
+          <h1>Engineering Challenges</h1>
           <p className="text-sm text-text-secondary">
             Structured daily accountability sprints. Code every day, track peers, and follow
             dedicated learning paths.
@@ -325,12 +319,11 @@ export function ChallengesPage() {
 
         <Button
           onClick={handleOpenCreate}
-          className="bg-primary text-white text-xs shadow-xs shrink-0"
         >
           <Plus className="w-4 h-4 mr-1.5" />
           Create Challenge
         </Button>
-      </div>
+      </header>
 
       {/* Grid of Challenges */}
       {loading ? (
@@ -493,7 +486,7 @@ export function ChallengesPage() {
       )}
 
       {/* Modal: Create or Edit Challenge */}
-      <Modal isOpen={showCreateModal} onClose={() => setShowCreateModal(false)}>
+      <Modal title="Create challenge" isOpen={showCreateModal} onClose={() => setShowCreateModal(false)}>
         <div className="w-full max-w-lg p-6 rounded-2xl border border-border bg-surface-raised space-y-4 shadow-xl">
           <div className="flex items-center justify-between border-b border-border pb-3">
             <h3 className="text-base font-bold text-text">
@@ -628,7 +621,7 @@ export function ChallengesPage() {
       </Modal>
 
       {/* Modal: View Enrolled Participants & Paths */}
-      <Modal isOpen={!!inspectingChallenge} onClose={() => setInspectingChallenge(null)}>
+      <Modal title="Challenge details" isOpen={!!inspectingChallenge} onClose={() => setInspectingChallenge(null)}>
         {inspectingChallenge && (
           <div className="w-full max-w-xl p-6 rounded-2xl border border-border bg-surface-raised space-y-4 shadow-xl max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between border-b border-border pb-3">
@@ -701,7 +694,7 @@ export function ChallengesPage() {
       </Modal>
 
       {/* Modal: Log Day */}
-      <Modal isOpen={!!activeChallenge} onClose={() => setActiveChallenge(null)}>
+      <Modal title="Challenge progress" isOpen={!!activeChallenge} onClose={() => setActiveChallenge(null)}>
         {activeChallenge && activeChallenge.participation && (
           <div className="w-full max-w-md p-6 rounded-2xl border border-border bg-surface-raised space-y-4 shadow-xl">
             <div className="flex items-center justify-between border-b border-border pb-3">

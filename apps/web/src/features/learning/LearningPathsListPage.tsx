@@ -267,7 +267,7 @@ export function LearningPathsListPage() {
       )}
 
       {/* Create Path Modal */}
-      <Modal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)}>
+      <Modal title="Create collection" isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)}>
         <Card className="w-full max-w-md border border-border bg-surface p-6 shadow-popover">
           <h2 className="text-lg font-heading font-bold text-text-default mb-4">
             Create Learning Path
@@ -344,7 +344,7 @@ export function LearningPathsListPage() {
         </Card>
       </Modal>
 
-      <Modal isOpen={isImportOpen} onClose={() => setIsImportOpen(false)} maxWidth="max-w-xl">
+      <Modal title="Import YouTube" isOpen={isImportOpen} onClose={() => setIsImportOpen(false)} maxWidth="max-w-xl">
         <div className="max-h-[85dvh] w-full space-y-4 overflow-y-auto rounded-card border border-border bg-surface p-4 sm:p-6">
           <header className="flex items-center justify-between">
             <h2 className="font-bold">Import YouTube videos</h2>

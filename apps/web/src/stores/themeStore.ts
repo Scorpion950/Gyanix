@@ -43,6 +43,7 @@ function readSavedTheme(): ThemePreference {
 function applyTheme(theme: ThemePreference) {
   const resolvedTheme = workspaceActive ? resolveTheme(theme) : 'light';
   const root = document.documentElement;
+  root.toggleAttribute('data-workspace', workspaceActive);
   root.classList.toggle('dark', resolvedTheme === 'dark');
   root.dataset.theme = resolvedTheme;
   root.style.colorScheme = resolvedTheme;

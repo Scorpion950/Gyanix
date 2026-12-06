@@ -1,4 +1,4 @@
-import { useRef, useEffect } from 'react';
+import { useId, useRef } from 'react';
 import { Copy, Check } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/utils.ts';
@@ -28,7 +28,9 @@ export function CodeEditor({
 }: CodeEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
-  const [copied, setCopied] = useState(false);
+  const allowTabExit = useRef(false);
+  const helpId = useId();
+  const [copyStatus, setCopyStatus] = useState('');
 
   const lines = value.split('\n');
   const lineCount = Math.max(lines.length, 1);
@@ -41,6 +43,10 @@ export function CodeEditor({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Escape') {
+      allowTabExit.current = true;
+      return;
+    }
     // Run shortcut: Ctrl+Enter or Cmd+Enter
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
@@ -49,7 +55,7 @@ export function CodeEditor({
     }
 
     // Handle Tab key
-    if (e.key === 'Tab') {
+    if (e.key === 'Tab' && !e.shiftKey && !readOnly && !allowTabExit.current) {
       e.preventDefault();
       const textarea = textareaRef.current;
       if (!textarea) return;
@@ -65,18 +71,22 @@ export function CodeEditor({
         textarea.selectionStart = textarea.selectionEnd = start + 2;
       }, 0);
     }
+    allowTabExit.current = false;
   };
 
   const copyCode = async () => {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyStatus('Copied');
+    } catch {
+      setCopyStatus('Copy unavailable');
+    }
   };
 
   return (
     <div
       className={cn(
-        'rounded-xl border border-border bg-[#0B0E14] text-[#E8ECF4] overflow-hidden flex flex-col font-mono text-xs',
+        'flex min-w-0 flex-col overflow-hidden rounded-card border border-border bg-surface font-mono text-xs text-text',
         className
       )}
       style={{
@@ -84,27 +94,20 @@ export function CodeEditor({
       }}
     >
       {/* Editor Header Bar */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-[#232B3B] bg-[#121723] select-none shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="flex gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#DC2626]/80" />
-            <span className="w-2.5 h-2.5 rounded-full bg-[#D97706]/80" />
-            <span className="w-2.5 h-2.5 rounded-full bg-[#15803D]/80" />
-          </div>
-          <span className="text-[11px] font-semibold text-[#8089A0] uppercase tracking-wider ml-2">
-            {language}
-          </span>
-        </div>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-surface-subtle px-3 py-1.5">
+        <span className="font-medium capitalize text-text-secondary">{language}</span>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={copyCode}
-            className="p-1 rounded text-[#8089A0] hover:text-[#E8ECF4] hover:bg-[#182030] transition-colors"
-            title="Copy Code"
+            className="grid size-9 place-items-center rounded-control text-text-secondary hover:bg-surface hover:text-text"
+            title="Copy code"
+            aria-label="Copy editor code"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-success" /> : <Copy className="w-3.5 h-3.5" />}
+            {copyStatus === 'Copied' ? <Check className="w-3.5 h-3.5 text-success" /> : <Copy className="w-3.5 h-3.5" />}
           </button>
+          <span aria-live="polite" className="sr-only">{copyStatus}</span>
         </div>
       </div>
 
@@ -113,7 +116,8 @@ export function CodeEditor({
         {/* Line numbers gutter */}
         <div
           ref={gutterRef}
-          className="select-none py-3 pl-3 pr-2 text-right text-[#5F657B] bg-[#0E121A] border-r border-[#232B3B]/60 font-mono text-[11px] leading-5 shrink-0 overflow-hidden"
+          aria-hidden="true"
+          className="shrink-0 select-none overflow-hidden border-r border-border bg-surface-subtle py-3 pl-3 pr-2 text-right text-[11px] leading-5 text-text-muted"
         >
           {Array.from({ length: lineCount }).map((_, i) => (
             <div key={i}>{i + 1}</div>
@@ -133,9 +137,13 @@ export function CodeEditor({
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
-          className="flex-1 w-full h-full p-3 font-mono text-xs leading-5 bg-transparent text-[#E8ECF4] focus:outline-none resize-none selection:bg-primary/30 overflow-y-auto overflow-x-auto whitespace-pre [scrollbar-width:thin] [scrollbar-color:#232B3B_transparent]"
+          aria-label={`${language} code editor`}
+          aria-describedby={helpId}
+          wrap="off"
+          className="h-full min-w-0 flex-1 resize-none overflow-auto bg-transparent p-3 font-mono text-xs leading-5 text-text selection:bg-primary/30 focus-visible:outline-offset-[-2px]"
           style={{ tabSize: 2 }}
         />
+        <span id={helpId} className="sr-only">Press Escape then Tab to leave the editor.</span>
       </div>
     </div>
   );

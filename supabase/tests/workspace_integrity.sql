@@ -13,12 +13,29 @@ SELECT pg_temp.expect(has_table_privilege('authenticated','public.notes','INSERT
 SELECT pg_temp.expect(NOT has_table_privilege('authenticated','public.assessments','SELECT'),'assessment answers remain server-only');
 SELECT pg_temp.expect(NOT has_function_privilege('authenticated','public.get_admin_kpi_summary()','EXECUTE'),'administrative summary stays server-only');
 SELECT pg_temp.expect(has_column_privilege('authenticated','public.notifications','is_read','UPDATE'),'notification read state can be persisted');
+SELECT pg_temp.expect(has_table_privilege('service_role','public.youtube_integration','SELECT,INSERT,UPDATE'),'server can manage the YouTube connection');
+SELECT pg_temp.expect(NOT has_table_privilege('authenticated','public.youtube_integration','SELECT,INSERT,UPDATE'),'authenticated users cannot access stored credentials directly');
+SELECT pg_temp.expect(NOT has_table_privilege('anon','public.youtube_integration','SELECT,INSERT,UPDATE'),'anonymous users cannot access stored credentials directly');
 
 INSERT INTO auth.users (id,email,raw_user_meta_data) VALUES
  ('10000000-0000-4000-8000-000000000001','workspace-alice@example.test','{"username":"test_alice","full_name":"Alice"}'),
  ('10000000-0000-4000-8000-000000000002','workspace-bob@example.test','{"username":"test_alice","full_name":"Bob"}'),
  ('10000000-0000-4000-8000-000000000003','workspace-carol@example.test','{"username":"test_carol","full_name":"Carol"}');
 SELECT pg_temp.expect((SELECT count(DISTINCT username)=3 FROM profiles WHERE auth_user_id::text LIKE '10000000-%'),'unique usernames after signup');
+
+INSERT INTO public.ai_roadmaps (id, user_id, topic, completed_stages) VALUES
+ ('18000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','Shared title',ARRAY[1]),
+ ('18000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','Shared title',ARRAY[2]),
+ ('18000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000002','Shared title',ARRAY[1]);
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+WITH removed AS (DELETE FROM public.ai_roadmaps WHERE id='18000000-0000-4000-8000-000000000003' RETURNING id)
+SELECT pg_temp.expect((SELECT count(*) FROM removed)=0, 'roadmap RLS denies non-owner deletion');
+WITH removed AS (DELETE FROM public.ai_roadmaps WHERE id='18000000-0000-4000-8000-000000000001' RETURNING id)
+SELECT pg_temp.expect((SELECT count(*) FROM removed)=1, 'roadmap owner can delete by ID');
+RESET ROLE;
+SELECT pg_temp.expect((SELECT count(*) FROM public.ai_roadmaps WHERE topic='Shared title')=2,'delete preserves same-title roadmaps');
 
 INSERT INTO videos(id,youtube_video_id,title,channel_title) VALUES
  ('20000000-0000-4000-8000-000000000001','lZp5fP2_baA','Linear algebra','Educator A'),
@@ -68,10 +85,18 @@ SELECT set_config('test.conversation',open_direct_conversation(
  '10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002')::text,true);
 SELECT pg_temp.expect(open_direct_conversation('10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001')
   =current_setting('test.conversation')::uuid,'one direct conversation per pair');
+SET LOCAL ROLE service_role;
 SELECT send_conversation_message('10000000-0000-4000-8000-000000000001',current_setting('test.conversation')::uuid,
  '40000000-0000-4000-8000-000000000001','Hello, Bob',NULL,NULL,NULL);
 SELECT send_conversation_message('10000000-0000-4000-8000-000000000001',current_setting('test.conversation')::uuid,
  '40000000-0000-4000-8000-000000000001','Hello, Bob',NULL,NULL,NULL);
+RESET ROLE;
+
+SELECT pg_temp.expect((
+  SELECT count(*)=1 AND bool_and(user_id='10000000-0000-4000-8000-000000000002' AND body IS NULL)
+  FROM notifications WHERE type='new_message'
+  AND action_url='/messages?conversation=' || current_setting('test.conversation')
+),'a repeated send creates one private notification for the recipient');
 
 SELECT record_practice_entry('10000000-0000-4000-8000-000000000001',
   '{"title":"Array traversal","platform":"Gyanix","category":"Arrays","difficulty":1,"status":"solved","language":"java","time_spent_seconds":600,"bookmarked":true}');

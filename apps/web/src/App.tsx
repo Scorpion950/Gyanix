@@ -30,6 +30,9 @@ const OnboardingPage = lazy(() =>
 const ProfilePage = lazy(() =>
   import('./features/profile/ProfilePage.tsx').then((m) => ({ default: m.ProfilePage })),
 );
+const IntegrationsPage = lazy(() =>
+  import('./features/profile/IntegrationsPage.tsx').then((m) => ({ default: m.IntegrationsPage })),
+);
 const LearningPathsListPage = lazy(() =>
   import('./features/learning/LearningPathsListPage.tsx').then((m) => ({
     default: m.LearningPathsListPage,
@@ -241,6 +244,7 @@ export default function App() {
         >
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/settings/integrations" element={<IntegrationsPage />} />
           <Route path="/u/:username" element={<ProfilePage />} />
           <Route path="/learning" element={<LearningPathsListPage />} />
           <Route path="/learning/paths/:pathId" element={<LearningPathDetailView />} />

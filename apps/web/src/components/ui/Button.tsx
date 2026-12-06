@@ -25,7 +25,7 @@ const buttonVariants = cva(
           'hover:bg-surface-raised hover:border-primary/20 active:bg-surface-raised/80',
         ],
         ghost: ['bg-transparent text-text-default', 'hover:bg-surface active:bg-surface-raised'],
-        danger: ['bg-danger text-white', 'hover:bg-danger/90 active:bg-danger/80'],
+        danger: ['bg-danger text-danger-foreground', 'hover:bg-danger/90 active:bg-danger/80'],
         outline: [
           'bg-transparent text-primary border border-primary',
           'hover:bg-primary/10 active:bg-primary/20',

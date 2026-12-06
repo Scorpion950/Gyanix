@@ -1,3 +1,5 @@
+import { Markdown } from '@/components/ui/Markdown.tsx';
+import { normalizeLegacyMarkdown } from '@gyanix/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -365,7 +367,8 @@ function AssessmentPage({ id }: { id: string }) {
             ))}
           </nav>
           <fieldset className="space-y-3" disabled={expired || submit.isPending}>
-            <legend className="mb-3 text-lg font-bold">{question.prompt}</legend>
+            <legend className="sr-only">Question {index + 1}</legend>
+            <Markdown text={normalizeLegacyMarkdown(question.prompt)} className="mb-4 text-base font-medium" />
             {question.type === 'mcq' ? (
               question.options.map((option, number) => (
                 <label
@@ -496,7 +499,7 @@ function Results({
                   <p className="text-sm text-text-muted">
                     {index + 1}. {earned}/{maximum} marks{aiGraded ? ' · AI-assisted feedback' : ''}
                   </p>
-                  <h3 className="font-bold">{question?.prompt}</h3>
+                  {question && <Markdown text={normalizeLegacyMarkdown(question.prompt)} className="font-semibold" />}
                   {correctOption !== undefined && question?.type === 'mcq' && (
                     <p className="text-sm font-semibold text-primary">
                       Correct answer: {question.options[correctOption]}
@@ -509,7 +512,7 @@ function Results({
                         : `Your choice: ${question.options[selectedOption]}`}
                     </p>
                   )}
-                  <p>{feedback}</p>
+                  <Markdown text={normalizeLegacyMarkdown(feedback)} />
                 </Card>
               </li>
             );

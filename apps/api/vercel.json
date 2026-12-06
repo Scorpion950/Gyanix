@@ -1,10 +1,7 @@
 {
-  "version": 2,
-  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/index.ts" }],
-  "functions": {
-    "api/index.ts": {
-      "maxDuration": 30,
-      "memory": 256
-    }
-  }
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "express",
+  "fluid": true,
+  "installCommand": "pnpm install --frozen-lockfile",
+  "buildCommand": "pnpm --filter @gyanix/shared build && pnpm --filter @gyanix/api build"
 }

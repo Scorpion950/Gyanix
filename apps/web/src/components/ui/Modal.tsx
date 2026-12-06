@@ -1,11 +1,12 @@
-import { useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import * as Dialog from '@radix-ui/react-dialog';
+import { useRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils.ts';
 
 interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
-  children: React.ReactNode;
+  children: ReactNode;
+  title?: string;
   className?: string;
   maxWidth?: string;
   overlayClassName?: string;
@@ -15,54 +16,49 @@ export function Modal({
   isOpen,
   onClose,
   children,
+  title = 'Dialog',
   className,
   maxWidth,
   overlayClassName,
 }: ModalProps) {
-  useEffect(() => {
-    if (!isOpen) return;
-
-    // Prevent body scroll when modal is open
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      document.body.style.overflow = originalOverflow;
-      window.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [isOpen, onClose]);
-
-  if (!isOpen || typeof document === 'undefined') return null;
-
-  return createPortal(
-    <div
-      className={cn(
-        'fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-w-full min-h-screen z-[999] flex items-center justify-center p-4',
-        'bg-black/25 backdrop-blur-md transition-all duration-200 overflow-y-auto',
-        overlayClassName
-      )}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
+  const returnFocus = useRef<HTMLElement | null>(null);
+  return (
+    <Dialog.Root
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
       }}
-      aria-modal="true"
-      role="dialog"
     >
-      <div className="relative max-h-[92vh] w-full flex items-center justify-center pointer-events-none my-auto">
-        <div className={cn('w-full mx-auto pointer-events-auto flex flex-col items-center justify-center', maxWidth || 'max-w-md', className)}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={cn('fixed inset-0 z-50 bg-black/45', overlayClassName)} />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className={cn(
+            'fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-modal outline-none',
+            maxWidth || 'max-w-md',
+            className,
+          )}
+          onOpenAutoFocus={(event) => {
+            returnFocus.current =
+              document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            const preferred = (
+              event.currentTarget as HTMLElement | null
+            )?.querySelector<HTMLElement>('[data-initial-focus]');
+            if (preferred) {
+              event.preventDefault();
+              preferred.focus();
+            }
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (returnFocus.current?.isConnected) returnFocus.current.focus();
+            else document.getElementById('main-content')?.focus();
+          }}
+        >
+          <Dialog.Title className="sr-only">{title}</Dialog.Title>
           {children}
-        </div>
-      </div>
-    </div>,
-    document.body
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

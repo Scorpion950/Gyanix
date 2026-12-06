@@ -45,6 +45,13 @@ aiRouter.get(
     res.json({ success: true, data: await aiService.getUserRoadmaps(db, userId) });
   }),
 );
+aiRouter.delete(
+  '/roadmaps/:id',
+  asyncRoute(async (req, res) => {
+    const { db, userId } = context(req);
+    res.json({ success: true, data: await aiService.deleteRoadmap(db, userId, roadmapId(req)) });
+  }),
+);
 aiRouter.patch(
   '/roadmaps/:id',
   asyncRoute(async (req, res) => {

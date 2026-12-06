@@ -1,26 +1,20 @@
-import { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useState, useEffect } from 'react';
+import { Link, useParams, useNavigate } from 'react-router-dom';
+import * as Tabs from '@radix-ui/react-tabs';
 import {
-  Code2,
   Play,
   CheckCircle2,
   XCircle,
   HelpCircle,
   Clock,
   Sparkles,
-  ArrowRight,
-  RotateCcw,
-  BookOpen,
-  ChevronRight,
   ShieldAlert,
   Loader2,
-  Check,
   Pause,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button.tsx';
-import { Badge } from '@/components/ui/Badge.tsx';
 import { CodeEditor } from '@/components/editor/CodeEditor.tsx';
+import { Markdown } from '@/components/ui/Markdown.tsx';
 import { executeJavaScript, type ExecutionResult } from '@/lib/sandboxedRunner.ts';
 import { useAuthStore } from '@/stores/authStore.ts';
 import { toast } from 'sonner';
@@ -70,6 +64,7 @@ export function ProblemSolvingWorkspace() {
   const [isRunning, setIsRunning] = useState(false);
   const [executionResult, setExecutionResult] = useState<ExecutionResult | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [executionError, setExecutionError] = useState('');
 
   // Progressive 4-Step AI Assistant
   const [aiStep, setAiStep] = useState<1 | 2 | 3 | 4>(1);
@@ -127,12 +122,13 @@ export function ProblemSolvingWorkspace() {
     if (newLang === language) return;
     setCodeMap((prev) => ({ ...prev, [language]: code }));
     setLanguage(newLang);
-    if (codeMap[newLang]) {
+    if (codeMap[newLang] !== undefined) {
       setCode(codeMap[newLang]);
     } else if (problem) {
       setCode(getStarterTemplate(problem, newLang));
     }
     setExecutionResult(null);
+    setExecutionError('');
   };
 
   const loadProblem = async (problemSlug: string) => {
@@ -161,7 +157,8 @@ export function ProblemSolvingWorkspace() {
   };
 
   const handleRunTests = async () => {
-    if (!problem) return;
+    if (!problem?.test_cases.length || isRunning || isSubmitting) return;
+    setExecutionError('');
     setIsRunning(true);
     try {
       if (language === 'javascript') {
@@ -179,15 +176,16 @@ export function ProblemSolvingWorkspace() {
           'This problem provides browser tests for JavaScript. Run other languages in Code Playground and record your result in DSA Practice.',
         );
       }
-    } catch (err: any) {
-      toast.error(err.message || 'Execution error');
+    } catch (error) {
+      setExecutionError(error instanceof Error ? error.message : 'Execution error');
     } finally {
       setIsRunning(false);
     }
   };
 
   const handleSubmitSolution = async () => {
-    if (!problem) return;
+    if (!problem?.test_cases.length || isRunning || isSubmitting) return;
+    setExecutionError('');
     setIsSubmitting(true);
     try {
       // 1. Run tests first
@@ -234,15 +232,15 @@ export function ProblemSolvingWorkspace() {
       } else {
         toast.error('Submission saved. Keep trying to pass all tests!');
       }
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to submit solution');
+    } catch (error) {
+      setExecutionError(error instanceof Error ? error.message : 'Failed to submit solution');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const requestAiStep = async (step: 1 | 2 | 3 | 4) => {
-    if (!problem) return;
+    if (!problem || aiLoading) return;
     if (step === 4 && !showSolutionConfirmed) {
       return;
     }
@@ -308,10 +306,10 @@ export function ProblemSolvingWorkspace() {
   };
 
   return (
-    <div className="max-w-[1600px] mx-auto px-4 py-6 space-y-4">
+    <div className="workspace-page dsa-workspace">
       {/* Top Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-border">
-        <div className="flex items-center gap-3">
+      <header className="workspace-page-header dsa-header">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button
             variant="ghost"
             size="sm"
@@ -321,8 +319,8 @@ export function ProblemSolvingWorkspace() {
             ← Practice
           </Button>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold text-text">{problem.title}</h1>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1>{problem.title}</h1>
               <span className="text-xs font-mono text-text-muted">
                 {getDifficultyDots(problem.difficulty)}
               </span>
@@ -330,14 +328,14 @@ export function ProblemSolvingWorkspace() {
           </div>
         </div>
 
-        {/* Stopwatch & Action Buttons */}
-        <div className="flex items-center gap-3">
+        <div className="dsa-actions">
           {/* Language Selector Dropdown */}
           <div className="relative">
             <select
+              aria-label="Programming language"
               value={language}
               onChange={(e) => handleLanguageChange(e.target.value as PracticeLanguage)}
-              className="h-8 pl-3 pr-7 rounded-md border border-border bg-surface text-xs font-semibold text-text focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer appearance-none shadow-xs"
+              className="workspace-select appearance-none pr-8"
             >
               {PRACTICE_LANGUAGES.map((lang) => (
                 <option key={lang.id} value={lang.id} className="bg-surface text-text">
@@ -352,14 +350,15 @@ export function ProblemSolvingWorkspace() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 px-3 py-1 rounded-md border border-border bg-surface text-xs font-mono">
+          <div className="inline-flex h-10 items-center gap-2 rounded-control border border-border bg-surface px-3 font-mono text-sm">
             <Clock className="w-3.5 h-3.5 text-text-muted" />
             <span className="tabular-nums font-semibold text-text">
               {formatTimer(secondsSpent)}
             </span>
             <button
               onClick={() => setIsTimerRunning(!isTimerRunning)}
-              className="text-text-muted hover:text-text transition-colors ml-1"
+              className="grid h-8 w-8 place-items-center rounded-control text-text-muted hover:bg-surface-subtle hover:text-text"
+              aria-label={isTimerRunning ? 'Pause timer' : 'Resume timer'}
               title={isTimerRunning ? 'Pause Timer' : 'Resume Timer'}
             >
               {isTimerRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -370,7 +369,9 @@ export function ProblemSolvingWorkspace() {
             variant="outline"
             size="sm"
             onClick={handleRunTests}
-            disabled={isRunning}
+            disabled={
+              isRunning || isSubmitting || language !== 'javascript' || !problem.test_cases.length
+            }
             className="text-xs"
           >
             {isRunning ? (
@@ -384,8 +385,10 @@ export function ProblemSolvingWorkspace() {
           <Button
             size="sm"
             onClick={handleSubmitSolution}
-            disabled={isSubmitting}
-            className="text-xs bg-primary text-white"
+            disabled={
+              isSubmitting || isRunning || language !== 'javascript' || !problem.test_cases.length
+            }
+            className="text-sm"
           >
             {isSubmitting ? (
               <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
@@ -395,210 +398,175 @@ export function ProblemSolvingWorkspace() {
             Submit Solution
           </Button>
         </div>
-      </div>
+      </header>
+      {language !== 'javascript' && (
+        <p className="text-sm text-text-secondary" role="status">
+          This problem runs JavaScript tests in the browser. Use the{' '}
+          <Link className="font-medium text-primary underline" to="/code">
+            Code Playground
+          </Link>{' '}
+          for {PRACTICE_LANGUAGES.find((item) => item.id === language)?.label} execution, then log
+          your result in DSA Practice.
+        </p>
+      )}
 
       {/* Split Workspace: Left (Problem / AI) + Right (Editor / Tests) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="dsa-columns">
         {/* Left Column (5 cols): Description / Hints / 4-Step AI */}
-        <div className="lg:col-span-5 rounded-xl border border-border bg-surface flex flex-col h-[700px] overflow-hidden">
-          {/* Tabs */}
-          <div className="flex items-center border-b border-border bg-surface-subtle px-3 py-1 gap-1">
-            <button
-              onClick={() => setActiveTab('description')}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                activeTab === 'description'
-                  ? 'bg-surface text-text shadow-xs'
-                  : 'text-text-secondary hover:text-text'
-              }`}
-            >
-              Problem Description
-            </button>
-            <button
-              onClick={() => setActiveTab('hints')}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                activeTab === 'hints'
-                  ? 'bg-surface text-text shadow-xs'
-                  : 'text-text-secondary hover:text-text'
-              }`}
-            >
-              Hints ({problem.hints?.length || 0})
-            </button>
-            <button
-              onClick={() => setActiveTab('ai')}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors flex items-center gap-1.5 ${
-                activeTab === 'ai'
-                  ? 'bg-ai/10 text-ai shadow-xs'
-                  : 'text-text-secondary hover:text-ai'
-              }`}
-            >
-              <Sparkles className="w-3 h-3 text-ai" />
-              AI Assistant
-            </button>
-          </div>
+        <Tabs.Root
+          value={activeTab}
+          onValueChange={(value) => setActiveTab(value as typeof activeTab)}
+          className="dsa-problem rounded-card border border-border bg-surface shadow-card"
+        >
+          <Tabs.List className="dsa-tabs" aria-label="Problem workspace">
+            <Tabs.Trigger value="description">Problem Description</Tabs.Trigger>
+            <Tabs.Trigger value="hints">Hints ({problem.hints.length})</Tabs.Trigger>
+            <Tabs.Trigger value="ai">
+              <Sparkles size={14} /> AI Assistant
+            </Tabs.Trigger>
+          </Tabs.List>
+          <div className="dsa-problem-content">
+            <Tabs.Content value="description" className="space-y-4">
+              <Markdown text={problem.description} />
 
-          {/* Tab Content */}
-          <div className="flex-1 p-5 overflow-y-auto space-y-4 text-xs leading-relaxed text-text">
-            {activeTab === 'description' && (
-              <div className="space-y-4">
-                <div className="whitespace-pre-wrap font-sans text-sm text-text-secondary">
-                  {problem.description}
-                </div>
-
-                {/* Example Test Cases */}
-                {problem.test_cases && problem.test_cases.length > 0 && (
-                  <div className="space-y-2 pt-2 border-t border-border/50">
-                    <span className="text-xs font-bold uppercase tracking-wider text-text-muted">
-                      Example Test Cases:
-                    </span>
-                    {problem.test_cases.map((tc, idx) => (
-                      <div
-                        key={idx}
-                        className="p-3 rounded-lg bg-surface-subtle border border-border/60 font-mono text-[11px] space-y-1"
-                      >
-                        <div>
-                          <strong className="text-text">Input:</strong>{' '}
-                          <span className="text-text-secondary">{tc.input}</span>
-                        </div>
-                        <div>
-                          <strong className="text-text">Expected:</strong>{' '}
-                          <span className="text-primary font-bold">{tc.expected}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeTab === 'hints' && (
-              <div className="space-y-3">
-                {problem.hints && problem.hints.length > 0 ? (
-                  problem.hints.map((hint, idx) => (
+              {/* Example Test Cases */}
+              {problem.test_cases && problem.test_cases.length > 0 && (
+                <div className="space-y-2 border-t border-border pt-3">
+                  <span className="text-xs font-bold uppercase tracking-wider text-text-muted">
+                    Examples
+                  </span>
+                  {problem.test_cases.map((tc, idx) => (
                     <div
                       key={idx}
-                      className="p-3.5 rounded-lg border border-border bg-surface-subtle space-y-1"
+                      className="space-y-2 rounded-control border border-border bg-surface-subtle p-3"
                     >
-                      <span className="font-semibold text-text text-xs flex items-center gap-1.5">
-                        <HelpCircle className="w-3.5 h-3.5 text-warning" />
-                        Hint {idx + 1}
-                      </span>
-                      <p className="text-xs text-text-secondary">{hint}</p>
+                      <div>
+                        <strong className="text-xs text-text-secondary">Input</strong>
+                        <pre className="overflow-auto text-xs">{tc.input}</pre>
+                      </div>
+                      <div>
+                        <strong className="text-xs text-text-secondary">Expected output</strong>
+                        <pre className="overflow-auto text-xs">{tc.expected}</pre>
+                      </div>
                     </div>
-                  ))
-                ) : (
-                  <p className="text-text-muted">No hints available for this problem.</p>
-                )}
+                  ))}
+                </div>
+              )}
+            </Tabs.Content>
+            <Tabs.Content value="hints" className="space-y-3">
+              {problem.hints && problem.hints.length > 0 ? (
+                problem.hints.map((hint, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3.5 rounded-lg border border-border bg-surface-subtle space-y-1"
+                  >
+                    <span className="font-semibold text-text text-xs flex items-center gap-1.5">
+                      <HelpCircle className="w-3.5 h-3.5 text-warning" />
+                      Hint {idx + 1}
+                    </span>
+                    <Markdown text={hint} className="text-text-secondary" />
+                  </div>
+                ))
+              ) : (
+                <p className="text-text-muted">No hints available for this problem.</p>
+              )}
+            </Tabs.Content>
+            <Tabs.Content value="ai" className="space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => requestAiStep(1)}
+                  className={`py-2 px-1 text-center rounded border text-[11px] font-semibold transition-all ${
+                    aiStep === 1
+                      ? 'border-ai bg-ai/10 text-ai'
+                      : 'border-border bg-surface text-text-muted hover:border-text-secondary'
+                  }`}
+                >
+                  1. Error Analysis
+                </button>
+                <button
+                  onClick={() => requestAiStep(2)}
+                  className={`py-2 px-1 text-center rounded border text-[11px] font-semibold transition-all ${
+                    aiStep === 2
+                      ? 'border-ai bg-ai/10 text-ai'
+                      : 'border-border bg-surface text-text-muted hover:border-text-secondary'
+                  }`}
+                >
+                  2. Edge Hint
+                </button>
+                <button
+                  onClick={() => requestAiStep(3)}
+                  className={`py-2 px-1 text-center rounded border text-[11px] font-semibold transition-all ${
+                    aiStep === 3
+                      ? 'border-ai bg-ai/10 text-ai'
+                      : 'border-border bg-surface text-text-muted hover:border-text-secondary'
+                  }`}
+                >
+                  3. Approaches
+                </button>
+                <button
+                  onClick={() => {
+                    if (!showSolutionConfirmed) {
+                      setAiStep(4);
+                      setShowSolutionConfirmed(true);
+                    } else {
+                      requestAiStep(4);
+                    }
+                  }}
+                  className={`py-2 px-1 text-center rounded border text-[11px] font-semibold transition-all ${
+                    aiStep === 4
+                      ? 'border-ai bg-ai/10 text-ai'
+                      : 'border-border bg-surface text-text-muted hover:border-text-secondary'
+                  }`}
+                >
+                  4. Full Solution
+                </button>
               </div>
-            )}
 
-            {/* 4-Step Progressive AI Coding Assistant */}
-            {activeTab === 'ai' && (
-              <div className="space-y-4">
-                <div className="p-3 rounded-lg bg-ai/5 border border-ai/20 flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-ai shrink-0" />
-                  <span className="text-xs text-text-secondary">
-                    Progressive assistance ensures learning without giving away the answer right
-                    away.
+              {/* Step 4 Confirmation gate */}
+              {aiStep === 4 && !aiResponses[4] && showSolutionConfirmed && (
+                <div className="p-4 rounded-xl border border-warning/30 bg-warning/5 space-y-2 text-center">
+                  <ShieldAlert className="w-6 h-6 text-warning mx-auto" />
+                  <p className="text-xs font-semibold text-text">Reveal Complete Code Solution?</p>
+                  <p className="text-[11px] text-text-secondary">
+                    Checking the solution prematurely reduces retained problem-solving progress.
+                  </p>
+                  <Button
+                    size="sm"
+                    onClick={() => requestAiStep(4)}
+                    className="bg-warning text-white text-xs mt-2"
+                  >
+                    Confirm and Reveal Solution
+                  </Button>
+                </div>
+              )}
+
+              {/* Response area */}
+              {aiLoading ? (
+                <div className="flex items-center justify-center p-8 text-ai">
+                  <Loader2 className="w-5 h-5 animate-spin mr-2" />
+                  <span className="text-xs">
+                    Analyzing code and synthesizing pedagogical guidance...
                   </span>
                 </div>
-
-                {/* 4-Step Stepper Buttons */}
-                <div className="grid grid-cols-4 gap-1.5">
-                  <button
-                    onClick={() => requestAiStep(1)}
-                    className={`py-2 px-1 text-center rounded border text-[11px] font-semibold transition-all ${
-                      aiStep === 1
-                        ? 'border-ai bg-ai/10 text-ai'
-                        : 'border-border bg-surface text-text-muted hover:border-text-secondary'
-                    }`}
-                  >
-                    1. Error Analysis
-                  </button>
-                  <button
-                    onClick={() => requestAiStep(2)}
-                    className={`py-2 px-1 text-center rounded border text-[11px] font-semibold transition-all ${
-                      aiStep === 2
-                        ? 'border-ai bg-ai/10 text-ai'
-                        : 'border-border bg-surface text-text-muted hover:border-text-secondary'
-                    }`}
-                  >
-                    2. Edge Hint
-                  </button>
-                  <button
-                    onClick={() => requestAiStep(3)}
-                    className={`py-2 px-1 text-center rounded border text-[11px] font-semibold transition-all ${
-                      aiStep === 3
-                        ? 'border-ai bg-ai/10 text-ai'
-                        : 'border-border bg-surface text-text-muted hover:border-text-secondary'
-                    }`}
-                  >
-                    3. Approaches
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (!showSolutionConfirmed) {
-                        setShowSolutionConfirmed(true);
-                      } else {
-                        requestAiStep(4);
-                      }
-                    }}
-                    className={`py-2 px-1 text-center rounded border text-[11px] font-semibold transition-all ${
-                      aiStep === 4
-                        ? 'border-ai bg-ai/10 text-ai'
-                        : 'border-border bg-surface text-text-muted hover:border-text-secondary'
-                    }`}
-                  >
-                    4. Full Solution
-                  </button>
-                </div>
-
-                {/* Step 4 Confirmation gate */}
-                {aiStep === 4 && !aiResponses[4] && showSolutionConfirmed && (
-                  <div className="p-4 rounded-xl border border-warning/30 bg-warning/5 space-y-2 text-center">
-                    <ShieldAlert className="w-6 h-6 text-warning mx-auto" />
-                    <p className="text-xs font-semibold text-text">
-                      Reveal Complete Code Solution?
-                    </p>
-                    <p className="text-[11px] text-text-secondary">
-                      Checking the solution prematurely reduces retained problem-solving progress.
-                    </p>
-                    <Button
-                      size="sm"
-                      onClick={() => requestAiStep(4)}
-                      className="bg-warning text-white text-xs mt-2"
-                    >
-                      Confirm and Reveal Solution
-                    </Button>
-                  </div>
-                )}
-
-                {/* Response area */}
-                {aiLoading ? (
-                  <div className="flex items-center justify-center p-8 text-ai">
-                    <Loader2 className="w-5 h-5 animate-spin mr-2" />
-                    <span className="text-xs">
-                      Analyzing code and synthesizing pedagogical guidance...
-                    </span>
-                  </div>
-                ) : (
-                  aiResponses[aiStep] && (
-                    <div className="p-4 rounded-xl border border-border bg-surface-subtle whitespace-pre-wrap font-sans text-xs text-text leading-relaxed">
-                      {aiResponses[aiStep]}
-                    </div>
-                  )
-                )}
-              </div>
-            )}
+              ) : (
+                aiResponses[aiStep] && (
+                  <Markdown
+                    text={aiResponses[aiStep]}
+                    className="rounded-card border border-border bg-surface-subtle p-4"
+                  />
+                )
+              )}
+            </Tabs.Content>
           </div>
-        </div>
+        </Tabs.Root>
 
         {/* Right Column (7 cols): Code Editor + Test Results Console */}
-        <div className="lg:col-span-7 space-y-4">
+        <div className="min-w-0 space-y-4">
           <CodeEditor
             value={code}
             onChange={setCode}
             language={language}
-            minHeight="420px"
+            minHeight="clamp(280px, 53dvh, 620px)"
             onRun={handleRunTests}
           />
 
@@ -617,12 +585,18 @@ export function ProblemSolvingWorkspace() {
               )}
             </div>
 
+            {executionError && (
+              <p role="alert" className="text-sm text-danger">
+                {executionError}
+              </p>
+            )}
+
             {executionResult ? (
               <div className="space-y-2">
                 {executionResult.testResults.map((tr, idx) => (
                   <div
                     key={idx}
-                    className={`p-3 rounded-lg border text-xs font-mono flex items-center justify-between ${
+                    className={`p-3 rounded-lg border text-xs font-mono grid gap-2 [overflow-wrap:anywhere] ${
                       tr.passed
                         ? 'border-success/30 bg-success/5 text-success'
                         : 'border-danger/30 bg-danger/5 text-danger'
@@ -650,6 +624,11 @@ export function ProblemSolvingWorkspace() {
                   </div>
                 ))}
 
+                {executionResult.errorMessage && (
+                  <p className="break-words text-sm text-danger" role="status">
+                    {executionResult.errorMessage}
+                  </p>
+                )}
                 {executionResult.stdout && (
                   <div className="p-3 rounded-lg bg-[#0B0E14] text-[#A6AFC3] font-mono text-[11px] overflow-auto">
                     <span className="text-[10px] text-[#8089A0] block mb-1">Standard Output:</span>
@@ -659,7 +638,9 @@ export function ProblemSolvingWorkspace() {
               </div>
             ) : (
               <p className="text-xs text-text-muted py-4 text-center">
-                Click "Run Tests" to execute against verification inputs.
+                {problem.test_cases.length
+                  ? 'Run tests to see results here.'
+                  : 'This problem has no runnable test cases.'}
               </p>
             )}
           </div>

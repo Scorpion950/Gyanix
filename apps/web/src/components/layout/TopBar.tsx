@@ -112,7 +112,7 @@ export function TopBar({ onSearchClick }: { onSearchClick?: () => void }) {
   return (
     <header
       className={cn(
-        'workspace-topbar h-[72px] flex items-center gap-3 px-4 sm:px-6 border-b border-border/70 bg-surface flex-shrink-0 z-10',
+        'workspace-topbar z-10 flex shrink-0 items-center gap-3 border-b border-border/70 bg-surface',
         (isRunning || timeLeft < 1500) && 'workspace-timer-active',
       )}
     >

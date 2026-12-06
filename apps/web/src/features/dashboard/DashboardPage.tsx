@@ -128,7 +128,7 @@ export function DashboardPage() {
         </Button>
       </header>
 
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,.75fr)]">
+      <div className="grid gap-4 md:grid-cols-[minmax(0,1.2fr)_minmax(0,.8fr)]">
         <Panel
           title="Continue watching"
           icon={<Play size={17} />}
@@ -146,7 +146,7 @@ export function DashboardPage() {
                   src={recent.data.thumbnail}
                 />
               )}
-              <div className="min-w-0 flex-1 space-y-2">
+              <div className="min-w-[min(100%,12rem)] flex-1 space-y-2">
                 <p className="text-sm text-text-muted">{recent.data.pathTitle}</p>
                 <h3 className="break-words text-lg font-bold">{recent.data.title}</h3>
                 <p className="text-text-muted">
@@ -182,7 +182,7 @@ export function DashboardPage() {
         >
           {activity.data && (
             <>
-              <dl className="grid grid-cols-3 gap-3 text-sm">
+              <dl className="dashboard-stats grid grid-cols-3 gap-2 text-sm">
                 <div>
                   <dt className="text-text-muted">Focus today</dt>
                   <dd className="text-xl font-bold">{activity.data.todayMinutes}m</dd>
@@ -217,7 +217,7 @@ export function DashboardPage() {
           )}
         </Panel>
       </div>
-      <div className="grid items-start gap-4 md:grid-cols-2 2xl:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
         <Panel
           title="Recent collections"
           icon={<BookOpen size={17} />}
@@ -373,12 +373,12 @@ function Panel({
 }) {
   return (
     <Card className="min-w-0 space-y-4 p-4 sm:p-5">
-      <header className="flex items-start justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-base font-bold">
-          <span className="text-primary">{icon}</span>
+      <header className="flex items-center justify-between gap-2">
+        <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold">
+          <span className="shrink-0 text-primary">{icon}</span>
           {title}
         </h2>
-        <Link className="text-primary" aria-label={`Open ${title.toLowerCase()}`} to={href}>
+        <Link className="grid size-9 shrink-0 place-items-center rounded-control text-text-secondary hover:bg-surface-subtle hover:text-primary" aria-label={`Open ${title.toLowerCase()}`} to={href}>
           <ArrowRight size={17} />
         </Link>
       </header>

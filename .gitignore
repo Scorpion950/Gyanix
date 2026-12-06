@@ -9,3 +9,5 @@ build
 Thumbs.db
 .vercel
 coverage
+/docs/REPAIR_AND_HANDOFF.md
+/.pnpm-store/
