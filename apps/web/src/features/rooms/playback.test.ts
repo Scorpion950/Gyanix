@@ -176,4 +176,17 @@ describe('room synchronization clock', () => {
     expect(playingPlayer.seekTo).toHaveBeenCalledWith(60, true);
     expect(playingPlayer.pauseVideo).not.toHaveBeenCalled();
   });
+
+  it('tolerates minor 1-3s playing drift without re-seeking while correcting larger drift', () => {
+    const playing = { current_timestamp_seconds: 100, is_video_playing: true, playback_updated_at };
+    const slightlyAhead = playerAt(108.0, 1);
+    // 5s elapsed -> expected 105s, player at 108s (+3s) -> should NOT seek back.
+    syncRoomPlayer(playing, slightlyAhead, 'RGpnAFkOJ8k', { now: start + 5000 });
+    expect(slightlyAhead.seekTo).not.toHaveBeenCalled();
+
+    const farBehind = playerAt(100.0, 1);
+    // 5s elapsed -> expected 105s, player at 100s (-5s) -> should catch up.
+    syncRoomPlayer(playing, farBehind, 'RGpnAFkOJ8k', { now: start + 5000 });
+    expect(farBehind.seekTo).toHaveBeenCalledWith(105, true);
+  });
 });

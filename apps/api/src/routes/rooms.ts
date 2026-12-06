@@ -193,7 +193,14 @@ roomsRouter.post(
       playing: input.isPlaying,
       new_queue: input.queue ?? null,
     });
-    res.json({ success: true, data: visibleRecord(data, error, 'Playback') });
+    const playback = visibleRecord(data, error, 'Playback');
+    res.json({
+      success: true,
+      data: {
+        ...playback,
+        server_now: playback.playback_updated_at,
+      },
+    });
   }),
 );
 roomsRouter.post(

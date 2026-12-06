@@ -301,7 +301,7 @@ function RoomPage({ id }: { id: string }) {
     if (!shared) return;
     playback.publish({
       queue: nextQueue,
-      timestampSeconds: roomPosition(shared),
+      timestampSeconds: roomPosition(shared, playback.serverNow()),
       isPlaying: shared.is_video_playing,
     });
   }

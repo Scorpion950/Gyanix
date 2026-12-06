@@ -28,6 +28,10 @@ type ActivePlayer = {
 
 type QueuedChange = { update: PlaybackUpdate; videoUrl: string | null };
 
+function playbackSignature(state: RoomPlayback): string {
+  return `${state.playback_version}:${state.is_video_playing}:${state.current_video_url ?? ''}:${state.current_timestamp_seconds}`;
+}
+
 export function useRoomPlayback<T extends RoomPlayback>(
   id: string,
   room: T | undefined,
@@ -40,10 +44,28 @@ export function useRoomPlayback<T extends RoomPlayback>(
   const outgoing = useRef<QueuedChange[]>([]);
   const pending = useRef<RoomPlayback>();
   const request = useRef<AbortController>();
+  const clockOffsetMs = useRef(0);
+  const selfSyncedVersion = useRef<number | null>(null);
+  const lastAppliedKey = useRef('');
+  const lastDriftSeekAt = useRef(0);
   const [preview, setPreview] = useState<RoomPlayback>();
   const [error, setError] = useState('');
   const state = preview ?? room;
   const videoId = state?.current_video_url ? getYouTubeVideoId(state.current_video_url) : null;
+
+  const syncClock = useCallback((serverIso?: string | null, localPointMs?: number) => {
+    if (!serverIso) return;
+    const serverMs = Date.parse(serverIso);
+    if (Number.isFinite(serverMs)) {
+      clockOffsetMs.current = (localPointMs ?? Date.now()) - serverMs;
+    }
+  }, []);
+
+  const serverNow = useCallback(() => Date.now() - clockOffsetMs.current, []);
+
+  useEffect(() => {
+    syncClock(room?.server_now);
+  }, [room?.server_now, syncClock]);
 
   const current = useCallback(
     () => pending.current ?? cache.getQueryData<T>(['study-room', id]),
@@ -51,48 +73,52 @@ export function useRoomPlayback<T extends RoomPlayback>(
   );
 
   const apply = useCallback(
-    (state: RoomPlayback, force = false, explicitSeek = false) => {
+    (targetState: RoomPlayback, force = false, explicitSeek = false) => {
       const active = player.current;
-      const video = state.current_video_url && getYouTubeVideoId(state.current_video_url);
+      const video = targetState.current_video_url && getYouTubeVideoId(targetState.current_video_url);
       if (!active || video !== active.videoId) return;
-      const resume = active.desiredPlaying === false && state.is_video_playing;
-      active.desiredPlaying = state.is_video_playing;
+      const resume = active.desiredPlaying === false && targetState.is_video_playing;
+      active.desiredPlaying = targetState.is_video_playing;
       if (
-        !state.is_video_playing &&
+        !targetState.is_video_playing &&
         !explicitSeek &&
-        active.settling?.seconds === state.current_timestamp_seconds &&
+        active.settling?.seconds === targetState.current_timestamp_seconds &&
         active.instance.getPlayerState() !== mediaState.playing
       )
         return;
       window.clearTimeout(active.settling?.timer);
       delete active.settling;
-      if (!state.is_video_playing) active.blocked = false;
+      if (!targetState.is_video_playing) active.blocked = false;
 
       function reconcile(attempts: number) {
         if (!active || player.current !== active) return;
         let changed = false;
-        syncRoomPlayer(state, active.instance, active.videoId, {
+        syncRoomPlayer(targetState, active.instance, active.videoId, {
           force,
           explicitSeek: explicitSeek && attempts === 0,
           resume,
           allowStart: !active.blocked,
+          now: serverNow(),
           beforeChange: () => {
             changed = true;
-            active.applyingUntil = performance.now() + 1500;
+            active.applyingUntil = performance.now() + 2500;
+            if (!force && !explicitSeek) {
+              lastDriftSeekAt.current = performance.now();
+            }
           },
         });
-        if ((!changed && attempts === 0) || state.is_video_playing || attempts >= 4) return;
+        if ((!changed && attempts === 0) || targetState.is_video_playing || attempts >= 4) return;
 
         // YouTube can drop a seek while a preceding pause or cue is still settling.
         active.settling = {
-          seconds: state.current_timestamp_seconds,
+          seconds: targetState.current_timestamp_seconds,
           timer: window.setTimeout(() => {
             delete active.settling;
             const latest = current();
             if (
               latest?.is_video_playing === false &&
               getYouTubeVideoId(latest.current_video_url ?? '') === active.videoId &&
-              latest.current_timestamp_seconds === state.current_timestamp_seconds
+              latest.current_timestamp_seconds === targetState.current_timestamp_seconds
             )
               reconcile(attempts + 1);
           }, 700),
@@ -101,31 +127,54 @@ export function useRoomPlayback<T extends RoomPlayback>(
 
       reconcile(0);
     },
-    [current],
+    [current, serverNow],
   );
 
   useEffect(
     () => () => {
       request.current?.abort();
       outgoing.current.length = 0;
+      selfSyncedVersion.current = null;
+      lastAppliedKey.current = '';
       window.clearTimeout(player.current?.settling?.timer);
     },
     [id],
   );
 
   useEffect(() => {
-    if (!pending.current) {
-      const accepted = current();
-      if (accepted) apply(accepted, true);
-    }
-  }, [apply, current, room?.playback_version, preview]);
+    if (pending.current) return;
+    const accepted = current();
+    if (!accepted) return;
+    const sig = playbackSignature(accepted);
+    if (sig === lastAppliedKey.current) return;
+    lastAppliedKey.current = sig;
+    if (selfSyncedVersion.current === accepted.playback_version) return;
+    apply(accepted, true);
+  }, [
+    apply,
+    current,
+    room?.playback_version,
+    room?.is_video_playing,
+    room?.current_video_url,
+    room?.current_timestamp_seconds,
+  ]);
 
   useEffect(() => {
     if (!videoId) return;
     const drift = window.setInterval(() => {
+      const active = player.current;
       const accepted = current();
-      if (!pending.current && accepted?.is_video_playing) apply(accepted);
-    }, 5500);
+      const nowPerf = performance.now();
+      if (
+        !pending.current &&
+        accepted?.is_video_playing &&
+        active &&
+        nowPerf >= active.applyingUntil &&
+        nowPerf - lastDriftSeekAt.current >= 10_000
+      ) {
+        apply(accepted);
+      }
+    }, 10_000);
     return () => window.clearInterval(drift);
   }, [apply, current, videoId]);
 
@@ -155,18 +204,28 @@ export function useRoomPlayback<T extends RoomPlayback>(
           continue;
         }
         try {
+          const sentAt = Date.now();
           const response = await apiRequest<RoomPlayback>(`${endpoint}/sync`, {
             method: 'POST',
             signal,
             body: JSON.stringify({ ...next.update, expectedVersion: accepted.playback_version }),
           });
-          if (!signal.aborted) accept(response);
+          if (!signal.aborted) {
+            const midpoint = (sentAt + Date.now()) / 2;
+            syncClock(response.server_now ?? response.playback_updated_at, midpoint);
+            selfSyncedVersion.current = response.playback_version;
+            lastAppliedKey.current = playbackSignature(response);
+            accept(response);
+          }
         } catch (failure) {
           if (signal.aborted) break;
           setError(failure instanceof Error ? failure.message : 'Could not synchronize playback.');
           if (failure instanceof ApiError && failure.code === 'CONFLICT') {
             const latest = await apiRequest<T>(endpoint, { signal }).catch(() => undefined);
-            if (latest && !signal.aborted) accept(latest);
+            if (latest && !signal.aborted) {
+              syncClock(latest.server_now);
+              accept(latest);
+            }
           } else {
             outgoing.current.length = 0;
             void cache.invalidateQueries({ queryKey: key });
@@ -186,13 +245,13 @@ export function useRoomPlayback<T extends RoomPlayback>(
     const currentState = current();
     if (!canControl || !currentState) return;
     const next = { ...update, timestampSeconds: playbackSeconds(update.timestampSeconds) };
-    const desired = previewPlayback(currentState, next);
+    const desired = previewPlayback(currentState, next, serverNow());
     outgoing.current.push({ update: next, videoUrl: currentState.current_video_url });
     pending.current = desired;
     setPreview(desired);
     setError('');
     if (player.current) {
-      player.current.applyingUntil = performance.now() + 1500;
+      player.current.applyingUntil = performance.now() + 2500;
       player.current.blocked = false;
     }
     apply(desired, true, explicitSeek);
@@ -213,7 +272,10 @@ export function useRoomPlayback<T extends RoomPlayback>(
       lastState: instance.getPlayerState(),
     };
     const accepted = current();
-    if (accepted) apply(accepted, true);
+    if (accepted) {
+      lastAppliedKey.current = playbackSignature(accepted);
+      apply(accepted, true);
+    }
   }
 
   function onState(status: number, instance: YouTubePlayerHandle) {
@@ -227,7 +289,7 @@ export function useRoomPlayback<T extends RoomPlayback>(
     if (
       status === mediaState.playing &&
       shared.is_video_playing &&
-      Math.abs(mediaSeconds(instance.getCurrentTime()) - roomPosition(shared)) <= 2.5
+      Math.abs(mediaSeconds(instance.getCurrentTime()) - roomPosition(shared, serverNow())) <= 3.5
     ) {
       active.applyingUntil = 0;
     }
@@ -270,6 +332,7 @@ export function useRoomPlayback<T extends RoomPlayback>(
     state,
     saving: Boolean(preview),
     error,
+    serverNow,
     publish,
     onReady,
     onState,
@@ -282,7 +345,7 @@ export function useRoomPlayback<T extends RoomPlayback>(
       if (player.current) player.current.blocked = true;
     },
     controls: state && {
-      position: Math.floor(roomPosition(state)),
+      position: Math.floor(roomPosition(state, serverNow())),
       playing: state.is_video_playing,
       canControl,
       locked,

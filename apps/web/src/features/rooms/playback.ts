@@ -11,6 +11,7 @@ export type RoomPlayback = PlaybackState & {
   playback_version: number;
   current_video_url: string | null;
   queue: string[];
+  server_now?: string | undefined;
 };
 
 export type PlaybackUpdate = {
@@ -101,7 +102,13 @@ export function syncRoomPlayer(
   const status = player.getPlayerState();
   const duration = player.getDuration();
   const position = roomPosition(state, now, duration);
-  const tolerance = explicitSeek ? 0.1 : force || !state.is_video_playing ? 1.1 : 2.5;
+  const tolerance = explicitSeek
+    ? 0.1
+    : !state.is_video_playing
+      ? 1.1
+      : force
+        ? 2.0
+        : 3.5;
   const outOfSync = Math.abs(mediaSeconds(player.getCurrentTime()) - position) > tolerance;
 
   if (!state.is_video_playing) {

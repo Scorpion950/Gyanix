@@ -9,6 +9,47 @@ const BASE_ROOM_FIELDS =
   'id,name,topic,description,visibility,host_id,join_code,max_participants,current_video_url,current_timestamp_seconds,is_video_playing,allow_participant_control,playback_version,playback_updated_at,queue,whiteboard_data';
 const ROOM_FIELDS_WITH_MODE = `${BASE_ROOM_FIELDS},playback_control_mode`;
 
+let cachedDbClockOffsetMs = 0;
+let lastClockSyncAt = 0;
+let inflightClockSync: Promise<void> | null = null;
+
+async function syncDbClockOffset(): Promise<void> {
+  if (process.env['VITEST'] || process.env['NODE_ENV'] === 'test') return;
+  const url = process.env['SUPABASE_URL']?.trim();
+  const key =
+    process.env['SUPABASE_ANON_KEY']?.trim() || process.env['SUPABASE_SERVICE_ROLE_KEY']?.trim();
+  if (!url || !key || url.includes('your-project')) return;
+  const started = Date.now();
+  try {
+    const res = await fetch(`${url.replace(/\/+$/, '')}/rest/v1/`, {
+      method: 'HEAD',
+      headers: { apikey: key },
+      signal: AbortSignal.timeout(1500),
+    });
+    const dateHeader = res.headers.get('date');
+    const serverMs = dateHeader ? Date.parse(dateHeader) : NaN;
+    if (Number.isFinite(serverMs)) {
+      const midpoint = (started + Date.now()) / 2;
+      cachedDbClockOffsetMs = serverMs + 500 - midpoint;
+      lastClockSyncAt = Date.now();
+    }
+  } catch {
+    // Keep last known offset when unreachable.
+  }
+}
+
+export async function getDbNowIso(): Promise<string> {
+  if (Date.now() - lastClockSyncAt > 5 * 60_000) {
+    if (!inflightClockSync) {
+      inflightClockSync = syncDbClockOffset().finally(() => {
+        inflightClockSync = null;
+      });
+    }
+    await inflightClockSync;
+  }
+  return new Date(Date.now() + cachedDbClockOffsetMs).toISOString();
+}
+
 export function roomVideo(input: string | null | undefined) {
   if (!input) return null;
   const id = getYouTubeVideoId(input);
@@ -259,9 +300,10 @@ export const roomService = {
         .eq('is_active', true)
         .maybeSingle();
 
-    const [initialDetails, participants] = await Promise.all([
+    const [initialDetails, participants, serverNow] = await Promise.all([
       fetchRoom(ROOM_FIELDS_WITH_MODE),
       db.from('room_participants').select('user_id,joined_at').eq('room_id', id).order('joined_at'),
+      getDbNowIso(),
     ]);
 
     let detailsData = initialDetails.data;
@@ -294,6 +336,7 @@ export const roomService = {
     const meta = await this.memberProfiles(people.map(({ user_id }) => user_id));
     return {
       ...room,
+      server_now: serverNow,
       playback_control_mode:
         room.playback_control_mode ?? (room.allow_participant_control ? 'everyone' : 'host_only'),
       participants: people.map((person) => {
