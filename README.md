@@ -4,7 +4,7 @@ Gyanix is a study workspace for organizing YouTube lectures, taking notes, gener
 
 ## Quick start
 
-You need Git, Node.js 24 LTS, pnpm 10.5.2, and a development Supabase project with Auth enabled. Run these commands in PowerShell. `pnpm.cmd` works when the Windows execution policy blocks the PowerShell shim.
+You need Git, Node.js 24 LTS, pnpm 10.34.9 (managed via Corepack from `package.json`), and a development Supabase project with Auth enabled. Run these commands in PowerShell. `pnpm.cmd` works when the Windows execution policy blocks the PowerShell shim.
 
 ```powershell
 git clone https://github.com/Scorpion950/Gyanix.git
@@ -69,14 +69,22 @@ Playlist imports, YouTube video search, and roadmap lecture recommendations requ
 
 Run `psql $env:DATABASE_URL -X -v ON_ERROR_STOP=1 -f supabase/tests/workspace_integrity.sql` against a disposable database with the Gyanix schema and Supabase Auth installed. The [suite](supabase/tests/workspace_integrity.sql) rolls back its changes.
 
+## Architecture
+
+Gyanix is a pnpm workspace monorepo separated into three packages (`apps/web`, `apps/api`, `packages/shared`) backed by Supabase Postgres, Auth, Storage, and Realtime:
+
+- Browser requests go to the Vite React SPA (`apps/web`), which calls `/api/*` relative paths routed to Express (`apps/api`) while subscribing directly to Supabase Auth and Realtime.
+- Express verifies the caller's Supabase JWT on protected endpoints, delegates validation to shared Zod schemas in `packages/shared`, and queries Postgres using user-scoped RLS clients (`createUserClient`) with service-role escalation strictly gated on server checks.
+- See [Architecture overview](docs/ARCHITECTURE.md), [Database docs](docs/DATABASE.md), and [Key architectural decisions (ADRs)](docs/DECISIONS.md) for trade-offs and constraints.
+
 ## Vercel deployment (multi-service)
 
-Deploy Gyanix as a single Vercel project from the repository root (`./`) using [Vercel Services](https://vercel.com/docs/services) configured in [`vercel.json`](vercel.json). Set Node.js **24.x** and `ENABLE_EXPERIMENTAL_COREPACK=1` so Vercel uses the pinned `pnpm@10.5.2` workspace.
+Deploy Gyanix as a single Vercel project from the repository root (`./`) using [Vercel Services](https://vercel.com/docs/services) configured in [`vercel.json`](vercel.json). Set Node.js **24.x** and `ENABLE_EXPERIMENTAL_COREPACK=1` so Vercel uses the pinned `pnpm@10.34.9` workspace.
 
-| Service | Root       | Framework | Routing   | Build command                                                              | Output / Entry |
-| ------- | ---------- | --------- | --------- | -------------------------------------------------------------------------- | -------------- |
-| `web`   | `apps/web` | `vite`    | `/*`      | `pnpm --filter @gyanix/shared build && pnpm --filter @gyanix/web build`    | `dist`         |
-| `api`   | `apps/api` | `express` | `/api/*`  | `pnpm --filter @gyanix/shared build && pnpm --filter @gyanix/api build`    | `src/app.ts`   |
+| Service | Root       | Framework | Routing  | Build command                                                                                                  | Output / Entry |
+| ------- | ---------- | --------- | -------- | -------------------------------------------------------------------------------------------------------------- | -------------- |
+| `web`   | `apps/web` | `vite`    | `/*`     | `pnpm --filter @gyanix/shared build && pnpm --filter @gyanix/web build`                                        | `dist`         |
+| `api`   | `apps/api` | `express` | `/api/*` | `pnpm --filter @gyanix/shared build && pnpm --filter @gyanix/api clean && pnpm --filter @gyanix/api typecheck` | `src/app.ts`   |
 
 Both services run under one public HTTPS domain, so browser requests use relative `/api/...` paths and no Vercel `bindings` are required.
 
@@ -85,7 +93,7 @@ Both services run under one public HTTPS domain, so browser requests use relativ
    - **Backend (server-only, never `VITE_*`):** `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NODE_ENV=production`, `APP_URL`, `API_URL`, `ALLOWED_ORIGINS` (use your single Vercel HTTPS origin; when omitted on Vercel, `env.ts` falls back to Vercel's HTTPS deployment origin).
    - **Optional integrations (backend):** `ENCRYPTION_KEY` (32-byte hex for Admin-managed YouTube credentials in Settings → Integrations), `GEMINI_API_KEY`, `GEMINI_MODEL`, `YOUTUBE_API_KEY` (legacy fallback), `JUDGE0_URL`, `JUDGE0_TOKEN`.
 2. **Supabase configuration after deployment:**
-   - Apply pending migrations (including [migration 026](supabase/migrations/026_youtube_integration.sql), [migration 027](supabase/migrations/027_message_notifications.sql), and [migration 028](supabase/migrations/028_collaboration_polish.sql)).
+   - Apply pending migrations in [supabase/migrations](supabase/migrations) (through [migration 029](supabase/migrations/029_workspace_repairs.sql)).
    - Set **Authentication → URL Configuration → Site URL** to your production HTTPS origin and add both production and `http://localhost:5173` `/auth/callback` and `/reset-password` entries under **Redirect URLs** (keep Google/GitHub provider callbacks pointing to Supabase's `/auth/v1/callback`).
    - Ensure Realtime is enabled for `notifications`, `messages`, `conversation_participants`, `study_rooms`, `room_participants`, `room_messages`, and `room_invitations`.
 3. **Runtime limits & optional services:**
@@ -93,18 +101,30 @@ Both services run under one public HTTPS domain, so browser requests use relativ
    - DSA/Playground code execution is delegated to an external `JUDGE0_URL` sandbox rather than running untrusted code inside Vercel Functions.
    - Verify `/api/health`, `/api/ready`, nested SPA route refreshes (`/dashboard`, `/rooms/:id`), auth redirects, and enabled integrations on Preview before promoting to Production.
 
-## Contributing
+## Contributing & Agent Skills
 
-Run lint, type checks, tests, and builds before opening a pull request. After adding a migration, regenerate the initializer with `node scripts/build-supabase-schema.mjs` and update the related database checks.
-
-Optional design and documentation skills live in the ignored `.local-skills/` directory. To recreate it in a fresh clone, run these commands from the repository root.
+Run lint, type checks, tests, schema verification, and builds before opening a pull request:
 
 ```powershell
-New-Item -ItemType Directory -Force .local-skills | Out-Null
-git clone --depth 1 https://github.com/Leonxlnx/taste-skill .local-skills/taste-skill
-git clone --depth 1 https://github.com/basalt3/spojt .local-skills/spojt
-git clone --depth 1 https://github.com/2389-research/landing-page-design .local-skills/landing-page-design
-git clone --depth 1 https://github.com/addyosmani/agent-skills .local-skills/agent-skills
+pnpm.cmd typecheck
+pnpm.cmd lint
+pnpm.cmd test
+pnpm.cmd build
+node scripts/build-supabase-schema.mjs --check
 ```
 
-Use Taste Skill and Spojt for responsive and theme references, landing-page-design for hero work, and `.local-skills/agent-skills/skills/documentation-and-adrs/SKILL.md` for README and prose guidance.
+After adding a database migration in `supabase/migrations/`, regenerate `supabase/full_schema.sql` with `node scripts/build-supabase-schema.mjs` and update the related checks.
+
+Project-level agent instructions live in [`AGENTS.md`](AGENTS.md) and follow [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills/tree/main) for structured workflows, verification gates, documentation, and review:
+
+```powershell
+# Install globally across supported AI coding tools (Claude Code, Codex, Cursor, etc.)
+npx skills add addyosmani/agent-skills
+
+# Or install as an Antigravity CLI plugin
+agy plugin install https://github.com/addyosmani/agent-skills.git
+
+# Or keep an optional ignored local checkout under .local-skills/
+New-Item -ItemType Directory -Force .local-skills | Out-Null
+git clone --depth 1 https://github.com/addyosmani/agent-skills .local-skills/agent-skills
+```
