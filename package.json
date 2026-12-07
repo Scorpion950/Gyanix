@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "AI-powered social and collaborative learning platform",
-  "packageManager": "pnpm@10.5.2",
+  "packageManager": "pnpm@10.34.9",
   "engines": {
     "node": ">=24.0.0",
     "pnpm": ">=10.0.0"
