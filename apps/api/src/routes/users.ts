@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { asyncRoute } from '../middleware/asyncRoute.js';
-import { assertDb, visibleRecord } from '../services/database.js';
+import { assertDb, isSchemaMismatchError, visibleRecord } from '../services/database.js';
 import { Router } from 'express';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { supabaseAdmin, createUserClient } from '../config/supabase.js';
 import { socialService } from '../services/socialService.js';
+import { buildFallbackProfileOverview } from '../services/profileOverviewFallback.js';
 import {
   UpdateProfileSchema,
   OnboardingSchema,
@@ -273,16 +274,19 @@ usersRouter.put(
 
       const { data: updated, error } = await supabaseAdmin
         .from('user_settings')
-        .upsert({
-          user_id: user.id,
-          profile_visibility: validated.profileVisibility,
-          activity_visible: validated.activityVisible,
-          learning_paths_visible: validated.learningPathsVisible,
-          streaks_visible: validated.streaksVisible,
-          ai_personalisation: validated.aiPersonalisation,
-          email_notifications: validated.emailNotifications,
-          unfinished_lecture_reminders: validated.unfinishedLectureReminders,
-        })
+        .upsert(
+          {
+            user_id: user.id,
+            profile_visibility: validated.profileVisibility,
+            activity_visible: validated.activityVisible,
+            learning_paths_visible: validated.learningPathsVisible,
+            streaks_visible: validated.streaksVisible,
+            ai_personalisation: validated.aiPersonalisation,
+            email_notifications: validated.emailNotifications,
+            unfinished_lecture_reminders: validated.unfinishedLectureReminders,
+          },
+          { onConflict: 'user_id' },
+        )
         .select()
         .single();
 
@@ -582,13 +586,20 @@ usersRouter.get(
     const summary = await db.rpc('shared_profile_overview', {
       target: profile.auth_user_id,
     });
-    assertDb(summary.error);
+    let summaryData = summary.data;
+    if (summary.error) {
+      if (!isSchemaMismatchError(summary.error)) assertDb(summary.error);
+      console.warn(
+        `[warn] GET /api/users/:username shared_profile_overview fallback db=${summary.error.code}`,
+      );
+      summaryData = await buildFallbackProfileOverview(db, profile.auth_user_id, user.id);
+    }
     const { daily_goal_minutes, learning_style, ...publicFields } = profile;
     res.json({
       success: true,
       data: {
         ...publicFields,
-        summary: summary.data,
+        summary: summaryData,
         ...(profile.auth_user_id === user.id && {
           learning_preferences: {
             dailyGoalMinutes: daily_goal_minutes,

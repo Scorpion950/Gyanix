@@ -45,7 +45,14 @@ WITH markers(version, file, present) AS (
       to_regprocedure('public.update_room_settings(uuid,text,text,text,text,text,text,boolean,integer)') IS NOT NULL AND
       to_regprocedure('public.preview_study_room(uuid)') IS NOT NULL AND
       to_regprocedure('public.delete_community(uuid)') IS NOT NULL AND
-      EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='learning_paths' AND column_name='cover_source'), false))
+      EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='learning_paths' AND column_name='cover_source'), false)),
+    (29, '029_workspace_repairs.sql', coalesce(
+      to_regprocedure('public.delete_learning_collection(uuid)') IS NOT NULL AND
+      to_regprocedure('public.delete_collection_folder(uuid)') IS NOT NULL AND
+      to_regprocedure('public.delete_study_room(uuid)') IS NOT NULL, false)),
+    (30, '030_profile_overview_fix.sql', coalesce(
+      to_regprocedure('public.shared_profile_overview(uuid)') IS NOT NULL AND
+      EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='ai_roadmaps' AND column_name='updated_at'), false))
 )
 SELECT file, CASE WHEN present THEN 'present' ELSE 'missing' END AS status
 FROM markers

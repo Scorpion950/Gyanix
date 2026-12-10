@@ -25,6 +25,9 @@ healthRouter.get(
       supabaseAdmin.from('user_settings').select('playground_enabled,last_seen_at').limit(0),
       supabaseAdmin.from('posts').select('community_hidden').limit(0),
       supabaseAdmin.from('youtube_integration').select('singleton').limit(0),
+      supabaseAdmin.from('learning_paths').select('cover_source').limit(0),
+      supabaseAdmin.from('study_rooms').select('visibility,playback_control_mode').limit(0),
+      supabaseAdmin.from('ai_roadmaps').select('id,created_at,updated_at').limit(0),
     ]);
     for (const check of checks) assertDb(check.error);
     res.json({ success: true, data: { status: 'ready' } });

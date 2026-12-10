@@ -93,7 +93,7 @@ Both services run under one public HTTPS domain, so browser requests use relativ
    - **Backend (server-only, never `VITE_*`):** `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NODE_ENV=production`, `APP_URL`, `API_URL`, `ALLOWED_ORIGINS` (use your single Vercel HTTPS origin; when omitted on Vercel, `env.ts` falls back to Vercel's HTTPS deployment origin).
    - **Optional integrations (backend):** `ENCRYPTION_KEY` (32-byte hex for Admin-managed YouTube credentials in Settings → Integrations), `GEMINI_API_KEY`, `GEMINI_MODEL`, `YOUTUBE_API_KEY` (legacy fallback), `JUDGE0_URL`, `JUDGE0_TOKEN`.
 2. **Supabase configuration after deployment:**
-   - Apply pending migrations in [supabase/migrations](supabase/migrations) (through [migration 029](supabase/migrations/029_workspace_repairs.sql)).
+   - Apply pending migrations in [supabase/migrations](supabase/migrations) (through [migration 030](supabase/migrations/030_profile_overview_fix.sql)) before expecting `/api/ready` to pass schema checks. Verify with `node scripts/check-migration-compatibility.mjs` locally or [`supabase/checks/workspace_schema.sql`](supabase/checks/workspace_schema.sql) in the SQL Editor.
    - Set **Authentication → URL Configuration → Site URL** to your production HTTPS origin and add both production and `http://localhost:5173` `/auth/callback` and `/reset-password` entries under **Redirect URLs** (keep Google/GitHub provider callbacks pointing to Supabase's `/auth/v1/callback`).
    - Ensure Realtime is enabled for `notifications`, `messages`, `conversation_participants`, `study_rooms`, `room_participants`, `room_messages`, and `room_invitations`.
 3. **Runtime limits & optional services:**
