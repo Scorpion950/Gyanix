@@ -23,11 +23,16 @@ export function isSchemaMismatchError(error: DbError | null | undefined): boolea
   return Boolean(error?.code && SCHEMA_MISMATCH_CODES.has(error.code));
 }
 
-export function databaseError(error: DbError) {
+export function databaseError(error: DbError, probe?: string) {
   const code =
     typeof error.code === 'string' && /^[A-Z0-9_]{2,32}$/.test(error.code) ? error.code : 'UNKNOWN';
+  const cleanProbe =
+    typeof probe === 'string' && /^[a-zA-Z0-9._-]{1,40}$/.test(probe) ? probe : undefined;
   const failure = (message: string, status: number, appCode: string) =>
-    Object.assign(createError(message, status, appCode), { databaseCode: code });
+    Object.assign(createError(message, status, appCode), {
+      databaseCode: code,
+      ...(cleanProbe && { probe: cleanProbe }),
+    });
 
   if (SCHEMA_MISMATCH_CODES.has(code)) {
     return failure(
@@ -95,8 +100,8 @@ export function databaseError(error: DbError) {
   return failure('The database could not complete the request.', 500, 'DATABASE_QUERY_FAILED');
 }
 
-export function assertDb(error: DbError | null) {
-  if (error) throw databaseError(error);
+export function assertDb(error: DbError | null, probe?: string) {
+  if (error) throw databaseError(error, probe);
 }
 
 export function visibleRecord<T>(data: T | null, error: DbError | null, resource: string): T {

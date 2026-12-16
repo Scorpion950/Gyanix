@@ -9,6 +9,7 @@ import { RegisterSchema, type RegisterInput } from '@gyanix/shared';
 import {
   supabase,
   authConfigured,
+  createBoundedTimeoutSignal,
   isAuthNetworkError,
   authCallbackUrl,
   safeReturnPath,
@@ -50,13 +51,22 @@ export function RegisterPage() {
   // Debounced username availability check
   const { data: usernameCheck, isFetching: checkingUsername } = useQuery({
     queryKey: ['username-check', usernameInput],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!usernameInput || usernameInput.length < 3) return null;
       const apiUrl = (import.meta.env['VITE_API_URL'] as string) || '/api';
-      const res = await fetch(`${apiUrl}/users/check-username/${encodeURIComponent(usernameInput)}`);
-      if (!res.ok) return null;
-      const json = await res.json() as { success: boolean; data?: { available: boolean } };
-      return json.success ? json.data?.available ?? null : null;
+      const bounded = createBoundedTimeoutSignal(6000, signal);
+      try {
+        const res = await fetch(`${apiUrl}/users/check-username/${encodeURIComponent(usernameInput)}`, {
+          signal: bounded.signal,
+        });
+        if (!res.ok) return null;
+        const json = (await res.json()) as { success: boolean; data?: { available: boolean } };
+        return json.success ? json.data?.available ?? null : null;
+      } catch {
+        return null;
+      } finally {
+        bounded.cleanup();
+      }
     },
     enabled: usernameInput.length >= 3 && /^[a-zA-Z0-9_-]+$/.test(usernameInput),
     staleTime: 10_000,

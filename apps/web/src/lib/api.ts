@@ -1,5 +1,5 @@
 import { useAuthStore } from '@/stores/authStore.ts';
-import { supabase } from './supabase.ts';
+import { createBoundedTimeoutSignal, isAuthNetworkError, supabase } from './supabase.ts';
 
 const apiRoot = (import.meta.env['VITE_API_URL'] || '/api').replace(/\/$/, '');
 
@@ -36,7 +36,15 @@ async function refreshAccessToken(): Promise<string | null> {
     pendingRefresh = supabase.auth
       .refreshSession()
       .then(({ data, error }) => {
-        if (error || !data.session?.access_token) {
+        if (error) {
+          if (isAuthNetworkError(error) || (error.status && error.status >= 500)) {
+            return null;
+          }
+          useAuthStore.getState().setSession(null);
+          void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+          return null;
+        }
+        if (!data.session?.access_token) {
           useAuthStore.getState().setSession(null);
           void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
           return null;
@@ -52,18 +60,32 @@ async function refreshAccessToken(): Promise<string | null> {
   return pendingRefresh;
 }
 
+const API_TIMEOUT_MS = 20_000;
+
 async function performFetch(path: string, init: RequestInit, token?: string) {
   const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !(init.body instanceof Blob) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const response = await fetch(`${apiRoot}${path}`, { ...init, headers }).catch((error: unknown) => {
-    if (init.signal?.aborted) throw error;
-    throw new ApiError('Could not reach Gyanix. Check your connection and try again.', 0);
-  });
-  const body = await response.json().catch(() => null);
-  return { response, body };
+  const bounded = createBoundedTimeoutSignal(API_TIMEOUT_MS, init.signal);
+  try {
+    const response = await fetch(`${apiRoot}${path}`, {
+      ...init,
+      headers,
+      signal: bounded.signal,
+    }).catch((error: unknown) => {
+      if (init.signal?.aborted) throw error;
+      if (bounded.timedOut()) {
+        throw new ApiError('The request timed out. Please try again.', 504, 'REQUEST_TIMEOUT');
+      }
+      throw new ApiError('Could not reach Gyanix. Check your connection and try again.', 0);
+    });
+    const body = await response.json().catch(() => null);
+    return { response, body };
+  } finally {
+    bounded.cleanup();
+  }
 }
 
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -30,12 +30,16 @@ describe('public entrance and auth routes', () => {
     expect(html).not.toContain('Loading…');
   });
 
-  it('renders AuthLayout for /login and /register routes inside App', () => {
+  it('renders AuthLayout and public LoginPage / RegisterPage immediately even while auth initializes', () => {
     const loginShell = renderWithProviders(<App />, '/login');
     expect(loginShell).toContain('gyanix-auth');
+    expect(loginShell).toContain('Welcome back.');
+    expect(loginShell).not.toContain('Loading…');
 
     const registerShell = renderWithProviders(<App />, '/register');
     expect(registerShell).toContain('gyanix-auth');
+    expect(registerShell).toContain('Create your space.');
+    expect(registerShell).not.toContain('Loading…');
   });
 
   it('renders LoginPage and RegisterPage cleanly inside AuthLayout', () => {

@@ -35,4 +35,27 @@ describe('database error responses', () => {
       log.mockRestore();
     }
   });
+
+  it('logs /api/ready without duplicating the route segment and includes probe diagnostics', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const req = {
+      method: 'GET',
+      baseUrl: '/api',
+      path: '/api/ready',
+      route: { path: '/ready' },
+    };
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+    try {
+      errorHandler(
+        databaseError({ code: '42703', message: 'column ai_roadmaps.updated_at does not exist' }, 'ai_roadmaps.updated_at'),
+        req as Request, res as unknown as Response, vi.fn() as NextFunction,
+      );
+      expect(log).toHaveBeenCalledWith(
+        '[error] GET /api/ready 500 DATABASE_SCHEMA_MISMATCH db=42703 probe=ai_roadmaps.updated_at',
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
 });

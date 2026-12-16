@@ -12,11 +12,14 @@ import { ResetPasswordPage } from './features/auth/ResetPasswordPage.tsx';
 import { NotFoundPage } from './routes/NotFoundPage.tsx';
 import { LoadingScreen } from './components/ui/LoadingScreen.tsx';
 import {
+  AUTH_REQUEST_TIMEOUT_MS,
   authCallbackPath,
   authConfigured,
+  authConnectionMessage,
   authReturnPath,
   consumeAuthReturnTarget,
   getAuthReturnError,
+  isAuthNetworkError,
   safeReturnPath,
   supabase,
 } from './lib/supabase.ts';
@@ -130,7 +133,7 @@ function PlaygroundRoute() {
 }
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { session, isLoading } = useAuthStore();
+  const { session, isLoading, authError, retryAuth } = useAuthStore();
   const location = useLocation();
   const canShowWorkspace = !isLoading && Boolean(session);
 
@@ -139,6 +142,35 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }, [canShowWorkspace]);
 
   if (isLoading) return <LoadingScreen />;
+  if (!session && authError) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-background p-6">
+        <div className="w-full max-w-md space-y-4 rounded-card border border-border bg-surface p-6 text-center shadow-card">
+          <h1 className="text-xl font-heading font-bold text-text-default">
+            Could not verify your session
+          </h1>
+          <p className="text-sm text-text-secondary" role="alert">
+            {authError}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={retryAuth}
+              className="inline-flex min-h-11 items-center justify-center rounded-control bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+            >
+              Try again
+            </button>
+            <Link
+              to="/login"
+              className="inline-flex min-h-11 items-center justify-center rounded-control border border-border bg-surface-subtle px-4 text-sm font-medium text-text-default hover:bg-surface"
+            >
+              Go to sign in
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (!session) {
     const dest = safeReturnPath(`${location.pathname}${location.search}`);
     return (
@@ -152,10 +184,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 function GuestRoute({ children }: { children: React.ReactNode }) {
-  const { session, isLoading } = useAuthStore();
+  const session = useAuthStore((state) => state.session);
   const [params] = useSearchParams();
 
-  if (isLoading) return <LoadingScreen />;
   if (session) {
     const next = safeReturnPath(params.get('next'));
     return <Navigate to={next ?? '/dashboard'} replace />;
@@ -164,7 +195,7 @@ function GuestRoute({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const { setSession, setLoading, setRecoveryUser } = useAuthStore();
+  const { setSession, setLoading, setAuthError, setRecoveryUser, authRetryTick } = useAuthStore();
   const [returnError, setReturnError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -181,17 +212,35 @@ export default function App() {
     });
 
     async function initializeAuth() {
+      let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
       try {
-        const error = await getAuthReturnError();
-        if (mounted) setReturnError(error);
-        if (authConfigured) {
-          const { data } = await supabase.auth.getSession();
-          if (mounted) setSession(data.session);
+        const timeoutPromise = new Promise<never>((_resolve, reject) => {
+          timer = globalThis.setTimeout(() => {
+            reject(new Error('AUTH_INIT_TIMEOUT'));
+          }, AUTH_REQUEST_TIMEOUT_MS + 1000);
+        });
+        const work = async () => {
+          const error = await getAuthReturnError();
+          if (mounted) setReturnError(error);
+          if (authConfigured) {
+            const { data, error: sessionErr } = await supabase.auth.getSession();
+            if (sessionErr && isAuthNetworkError(sessionErr) && mounted) {
+              setAuthError(authConnectionMessage);
+            }
+            if (mounted) setSession(data.session);
+          }
+        };
+        await Promise.race([work(), timeoutPromise]);
+      } catch (err) {
+        if (mounted) {
+          if (authReturnPath) {
+            setReturnError('Could not verify this link. Please request a new one.');
+          } else if (err instanceof Error && (err.message === 'AUTH_INIT_TIMEOUT' || isAuthNetworkError(err))) {
+            setAuthError(authConnectionMessage);
+          }
         }
-      } catch {
-        if (mounted && authReturnPath)
-          setReturnError('Could not verify this link. Please request a new one.');
       } finally {
+        if (timer !== undefined) globalThis.clearTimeout(timer);
         if (mounted) setLoading(false);
       }
     }
@@ -201,7 +250,7 @@ export default function App() {
       mounted = false;
       subscription.unsubscribe();
     };
-  }, [setSession, setLoading, setRecoveryUser]);
+  }, [setSession, setLoading, setAuthError, setRecoveryUser, authRetryTick]);
 
   return (
     <Suspense fallback={<LoadingScreen />}>

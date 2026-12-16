@@ -30,6 +30,74 @@ const project =
     : null;
 
 export const authConfigured = project !== null;
+export const AUTH_REQUEST_TIMEOUT_MS = 10_000;
+const RETRYABLE_AUTH_STATUSES = new Set([502, 503, 504, 526]);
+
+export function createBoundedTimeoutSignal(
+  timeoutMs: number,
+  external?: AbortSignal | null,
+): { signal: AbortSignal; cleanup: () => void; timedOut: () => boolean } {
+  const controller = new AbortController();
+  let didTimeout = false;
+  const onAbort = () => controller.abort(external?.reason);
+  if (external) {
+    if (external.aborted) {
+      controller.abort(external.reason);
+    } else {
+      external.addEventListener('abort', onAbort, { once: true });
+    }
+  }
+  const timer = globalThis.setTimeout(() => {
+    didTimeout = true;
+    controller.abort(new DOMException('Auth request timed out', 'TimeoutError'));
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    timedOut: () => didTimeout,
+    cleanup: () => {
+      globalThis.clearTimeout(timer);
+      external?.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
+export async function boundedAuthFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
+  const method = (init.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+  const isIdempotentRead = method === 'GET' || method === 'HEAD';
+  const maxAttempts = isIdempotentRead ? 2 : 1;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (init.signal?.aborted) {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }
+    const bounded = createBoundedTimeoutSignal(AUTH_REQUEST_TIMEOUT_MS, init.signal);
+    try {
+      const response = await fetch(input, { ...init, signal: bounded.signal });
+      if (
+        attempt < maxAttempts - 1 &&
+        RETRYABLE_AUTH_STATUSES.has(response.status) &&
+        !init.signal?.aborted
+      ) {
+        await new Promise((resolve) => globalThis.setTimeout(resolve, 350));
+        continue;
+      }
+      return response;
+    } catch (error) {
+      if (attempt < maxAttempts - 1 && !init.signal?.aborted) {
+        await new Promise((resolve) => globalThis.setTimeout(resolve, 350));
+        continue;
+      }
+      throw error;
+    } finally {
+      bounded.cleanup();
+    }
+  }
+  throw new Error('Authentication request failed');
+}
 
 // Capture URL parameters before Supabase processes the return.
 const initialUrl = typeof window === 'undefined' ? null : new URL(window.location.href);
@@ -43,6 +111,9 @@ export const supabase = createClient(
   project?.url ?? 'https://unconfigured-gyanix.invalid',
   project?.publicKey ?? 'unconfigured-public-anon-key',
   {
+    global: {
+      fetch: boundedAuthFetch,
+    },
     auth: {
       // Store session in localStorage for persistence between page loads
       persistSession: true,
@@ -111,9 +182,8 @@ export async function startSocialSignIn(provider: SocialProvider, returnTo?: str
   try {
     // signInWithOAuth builds a URL without contacting Supabase. Check the host
     // first so DNS and provider failures can be shown inside the form.
-    const response = await fetch(`${project.url}/auth/v1/settings`, {
+    const response = await boundedAuthFetch(`${project.url}/auth/v1/settings`, {
       headers: { apikey: project.publicKey },
-      signal: AbortSignal.timeout(6000),
     });
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) {
@@ -161,13 +231,30 @@ const authReturnKeys = [
 let authReturnResult: Promise<string | null> | undefined;
 
 export function getAuthReturnError() {
-  return (authReturnResult ??= resolveAuthReturnError());
+  if (!authReturnPath) return Promise.resolve(null);
+  return (authReturnResult ??= resolveAuthReturnError().catch((err) => {
+    authReturnResult = undefined;
+    throw err;
+  }));
 }
 
 async function resolveAuthReturnError() {
   if (!authReturnPath) return null;
 
-  const { error } = await supabase.auth.initialize();
+  let error: {
+    name?: string | undefined;
+    message?: string | undefined;
+    status?: number | undefined;
+  } | null = null;
+  try {
+    const init = await supabase.auth.initialize();
+    error = init.error;
+  } catch (err) {
+    error =
+      err instanceof Error
+        ? { name: err.name, message: err.message, status: 0 }
+        : { name: 'AuthRetryableFetchError', status: 0 };
+  }
   const url = new URL(window.location.href);
   const failure = initialUrl?.searchParams.get('error') ?? initialHash.get('error');
   const errorCode = initialUrl?.searchParams.get('error_code') ?? initialHash.get('error_code');

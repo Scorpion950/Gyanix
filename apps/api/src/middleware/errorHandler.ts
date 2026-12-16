@@ -4,6 +4,7 @@ export interface AppError extends Error {
   statusCode?: number;
   code?: string;
   databaseCode?: string;
+  probe?: string;
 }
 
 /** No credentials or user-provided request data should reach server logs. */
@@ -46,18 +47,31 @@ export function errorHandler(err: any, req: Request, res: Response, _next: NextF
   if (statusCode >= 500 || (statusCode === 403 && err.databaseCode === '42501')) {
     const section =
       req.path.match(
-        /^\/api\/(admin|ai|analytics|auth|challenges|coding|feed|integrations|learning-paths|messages|notes|notifications|ready|rooms|search|users)(?:\/|$)/,
+        /^\/api\/(admin|ai|analytics|auth|challenges|coding|feed|health|integrations|learning-paths|messages|notes|notifications|ready|rooms|search|users)(?:\/|$)/,
       )?.[1] ?? 'other';
     const route = req.route?.path;
     const routeTemplate =
       typeof route === 'string' && /^\/[a-zA-Z0-9/_:-]*$/.test(route) ? route : '';
+    const base =
+      typeof req.baseUrl === 'string' && /^\/api(?:\/[a-z0-9-]+)*$/.test(req.baseUrl)
+        ? req.baseUrl
+        : '';
+    const logPath = base
+      ? `${base}${routeTemplate}`
+      : routeTemplate === `/${section}` || routeTemplate.startsWith(`/${section}/`)
+        ? `/api${routeTemplate}`
+        : `/api/${section}${routeTemplate}`;
     const databaseCode =
       typeof err.databaseCode === 'string' && /^[A-Z0-9_]{2,32}$/.test(err.databaseCode)
         ? ` db=${err.databaseCode}`
         : '';
+    const probeLabel =
+      typeof err.probe === 'string' && /^[a-zA-Z0-9._-]{1,40}$/.test(err.probe)
+        ? ` probe=${err.probe}`
+        : '';
     // Log the static route and safe codes. Provider messages can contain private data.
     console.error(
-      `[error] ${req.method} /api/${section}${routeTemplate} ${statusCode} ${code}${databaseCode}`,
+      `[error] ${req.method} ${logPath} ${statusCode} ${code}${databaseCode}${probeLabel}`,
     );
   }
 
